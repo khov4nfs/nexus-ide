@@ -117,3 +117,31 @@ test('index probe retries cancellation but never semantic errors or missing evid
     await assert.rejects(indexedRequest(async()=>{attempts++;return null;},Boolean,options),/required evidence/);
     assert.equal(attempts,3);
 });
+
+test('fixture diagnostic waits for matching evidence after an empty publication',async()=>{
+    const f=fake('python'),s=new Session('python',{spawnProcess:f.spawnProcess,timeout:1000});
+    const a=doc('a.py',1,'missing','python');
+    try{
+        let resolved=false;
+        const pending=s.diagnostic(a,rows=>rows.some(r=>r.message==='missing')).then(rows=>{resolved=true;return rows;});
+        const m=await until(()=>f.messages.find(x=>x.method==='textDocument/didOpen'));
+        const uri=m.params.textDocument.uri;
+        f.emit({method:'textDocument/publishDiagnostics',params:{uri,diagnostics:[]}});
+        await tick();
+        assert.equal(resolved,false);
+        f.emit(diag(uri,undefined,'unrelated'));
+        await tick();
+        assert.equal(resolved,false);
+        f.emit(diag(uri,undefined,'missing'));
+        assert.deepEqual(await pending,[{message:'missing'}]);
+        assert.equal(s.stats.diagnostics,3);
+    }finally{assert.equal((await s.stop()).shutdownClean,true);}
+});
+test('stopping before queued work starts never launches a child',async()=>{
+    const f=fake('python'),s=new Session('python',{spawnProcess:f.spawnProcess,timeout:1000});
+    const pending=s.diagnostic(doc('a.py',1,'x','python'));
+    const report=await s.stop();
+    await assert.rejects(pending,/session closing/);
+    assert.equal(report.launches,0);
+    assert.equal(f.messages.length,0);
+});
