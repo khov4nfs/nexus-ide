@@ -69,6 +69,16 @@ replace('IOS_SDKMINVER="15.0"', 'IOS_SDKMINVER="17.0"')
 sources = root / "Vendor/nexus-utm/patches/sources"
 sources.write_text(sources.read_text().replace("http://ftp.gnu.org/", "https://ftp.gnu.org/"))
 p.write_text(s)
+# QEMU identifies the Darwin ABI correctly, but Meson sees matching
+# arm64/Darwin host and build machines and tries to run iPhoneOS binaries.
+# This build is device-only: require an execution wrapper (none supplied)
+# so Meson performs compile/link checks without executing target programs.
+configure = root / "Vendor/nexus-qemu/configure"
+config = configure.read_text()
+anchor = '  echo "[properties]" >> $cross\n'
+if config.count(anchor) != 1:
+    raise SystemExit("Unexpected pinned QEMU machine-file context")
+configure.write_text(config.replace(anchor, anchor + '  echo "needs_exe_wrapper = true" >> $cross\n'))
 q = root / "Vendor/nexus-qemu/system/vl.c"
 source = q.read_text()
 assert source.count("void qemu_init(int argc, char **argv)") == 1
@@ -103,7 +113,12 @@ PY
 # redistribution and exact archive integrity review are still release gates.
 (
   cd Vendor/nexus-utm
-  NCPU=2 bash scripts/build_dependencies.sh -p ios-tci -a arm64 -q "$root/Vendor/nexus-qemu"
+  # Preserve Meson diagnostics in CI even when upstream exits early.
+  if ! NCPU=2 bash scripts/build_dependencies.sh -p ios-tci -a arm64 -q "$root/Vendor/nexus-qemu"; then
+    log="$root/Vendor/nexus-qemu/build/meson-logs/meson-log.txt"
+    if [[ -f "$log" ]]; then tail -n 160 "$log" >&2; fi
+    exit 1
+  fi
 )
 sysroot="$root/Vendor/nexus-utm/sysroot-iOS-TCI-arm64"
 test -d "$sysroot/Frameworks"
