@@ -108,6 +108,14 @@ int nexus_qemu_tci_run(int argc, char **argv)
 #endif
 '''
 q.write_text(source)
+# Darwin's explicit exported_symbols_list is generated from qemu.symbols.
+# Visibility attributes alone cannot export an entry absent from that list.
+symbols = q.parent / "qemu.symbols"
+exports = symbols.read_text()
+anchor = '  qemu_init;\n'
+if exports.count(anchor) != 1 or 'nexus_qemu_tci_run' in exports:
+    raise SystemExit("Unexpected pinned QEMU export-list context")
+symbols.write_text(exports.replace(anchor, anchor + '  nexus_qemu_tci_run;\n'))
 PY
 # UTM's script builds its pinned dependency versions; source/dependency
 # redistribution and exact archive integrity review are still release gates.
