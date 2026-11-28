@@ -52,7 +52,7 @@ class Session{
     enqueue(work){
         if(this.closing||this.failure||this.queued>=8)return Promise.reject(Error('session unavailable'));
         this.queued++;
-        const job=this.queue.then(()=>{if(this.failure)throw this.failure;return work();});
+        const job=this.queue.then(()=>{if(this.failure)throw this.failure;if(this.closing)throw Error('session closing');return work();});
         this.queue=job.catch(()=>{}).finally(()=>{this.queued--;});
         return job;
     }
@@ -139,7 +139,7 @@ class Session{
             if(p.diagnostics.length>2000)throw Error('diagnostic limit');
             d.diagnostics=p.diagnostics;
             this.stats.diagnostics++;
-            if(d.waiter){
+            if(d.waiter&&d.waiter.accept(d.diagnostics)){
                 const w=d.waiter;d.waiter=null;clearTimeout(w.timer);w.resolve(d.diagnostics);
             }
             return;
@@ -224,13 +224,13 @@ class Session{
         this.notify('textDocument/didClose',{textDocument:{uri:d.wire}});
         this.stats.closes++;
     }
-    diagnostic(doc){
+    diagnostic(doc,accept=()=>true){
         return this.enqueue(async()=>{
             const d=await this.sync(doc);
-            if(d.diagnostics!==null)return d.diagnostics;
+            if(d.diagnostics!==null&&accept(d.diagnostics))return d.diagnostics;
             return new Promise((resolve,reject)=>{
                 const timer=setTimeout(()=>this.rejectWaiter(d,Error('No correlated diagnostics')),this.timeout);
-                d.waiter={resolve,reject,timer};
+                d.waiter={resolve,reject,timer,accept};
             });
         });
     }
