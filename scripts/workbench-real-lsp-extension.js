@@ -52,9 +52,14 @@ function project(doc,rows,source){
 async function diagnostics(doc){
     if(!supported(doc))return;
     const snap=snapshot(doc),f=fixture(doc);
+    let server,phase='session';
+    const acceptance=f&&snap.text===f.initial;
+    const expected=rows=>rows.some(d=>typeof d.message==='string'&&d.message.includes(f.symbol)&&d.range?.start?.line===f.line&&d.range.start.character===f.character&&validPos(doc,d.range.end));
     try{
-        const server=session(doc.languageId);
-        const rows=await server.diagnostic(snap);
+        server=session(doc.languageId);
+        phase='diagnostic';
+        const rows=await server.diagnostic(snap,acceptance?expected:undefined);
+        phase='projection';
         if(doc.version!==snap.version||doc.isClosed||stopping)return;
         const projected=project(doc,rows,server.profile.name);
         collection.set(doc.uri,projected);
@@ -62,7 +67,16 @@ async function diagnostics(doc){
             if(doc.languageId==='python')marker('nexus-editor-saved.marker','saved');
             marker(f.diagnosticMarker,f.server);
         }
-    }catch(_){if(f&&!stopping)vscode.window.showWarningMessage('Real language server diagnostics failed');}
+    }catch(e){
+        if(f&&!stopping){
+            // Synthetic fixture only: protocol counters and fixed phases, never
+            // raw server text, workspace contents or environment values.
+            const reason=e?.message;
+            const allowed=['No correlated diagnostics','LSP request timeout','LSP process exited','unexpected server identity or capabilities','LSP header','invalid RPC','unknown reply','session unavailable','stale editor snapshot'];
+            marker('nexus-'+doc.languageId+'-diagnostic-failure.json',JSON.stringify({phase,reason:allowed.includes(reason)?reason:'other',rpcCode:Number.isSafeInteger(e?.rpcCode)?e.rpcCode:null,code:['ENOENT','EACCES','EINVAL','ENOSYS','EPIPE','ENOMEM','ENOTSUP'].includes(e?.code)?e.code:null,stats:server?.stats??null}));
+            vscode.window.showWarningMessage('Real language server diagnostics failed');
+        }
+    }
 }
 function completionItem(doc,pos,row){
     if(!row||typeof row.label!=='string'||row.label.length>160||row.command||row.additionalTextEdits||
@@ -403,7 +417,7 @@ exports.activate=function(context){
         if(!vscode.workspace.isTrusted||stopping)return;
         const filename=path.join(ROOT,f.filename);
         if(fs.existsSync(filename)){vscode.window.showWarningMessage('Acceptance file exists. Use fresh reviewed guest.');return;}
-        fs.writeFileSync(filename,'// Nexus real LSP acceptance',{flag:'wx'});
+        fs.writeFileSync(filename,(f===fixtures.python?'#':'//')+' Nexus real LSP acceptance',{flag:'wx'});
         accepted.add(f.filename);completed.delete(f.filename);
         if(f===fixtures.python)marker('nexus-extension-activated.marker','activated');
         await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(filename)),{preview:false,preserveFocus:false});
