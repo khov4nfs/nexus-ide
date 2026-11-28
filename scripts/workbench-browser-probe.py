@@ -29,6 +29,37 @@ def wait_for_guest_save(page, root, expected, phase, seconds=45):
             print(f"Workbench browser: {phase} confirmed on guest disk",
                   file=sys.stderr, flush=True)
             return
+        for language in ("python", "c", "cpp"):
+            if not any(name == "nexus-" + language + "-diagnostics.marker" or
+                       language == "python" and name == "nexus-real-diagnostics.marker"
+                       for name in expected):
+                continue
+            failure = root / ("nexus-" + language + "-diagnostic-failure.json")
+            try:
+                if failure.stat().st_size > 4096:
+                    continue
+                data = json.loads(failure.read_bytes())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            # Only fixed codes and bounded numeric counters from the fixture.
+            phases = ("session", "diagnostic", "projection")
+            reasons = ("No correlated diagnostics", "LSP request timeout", "LSP process exited",
+                       "unexpected server identity or capabilities", "LSP header", "invalid RPC",
+                       "unknown reply", "session unavailable", "stale editor snapshot", "other")
+            codes = ("ENOENT", "EACCES", "EINVAL", "ENOSYS", "EPIPE", "ENOMEM", "ENOTSUP")
+            stats = data.get("stats")
+            counters = {k: stats[k] for k in ("launches", "initializes", "opens", "changes",
+                         "diagnostics", "snapshotRefreshes", "closes")
+                        if isinstance(stats, dict) and type(stats.get(k)) is int}
+            print("Workbench real LSP failure:", json.dumps({
+                "language": language, "phase": data.get("phase") if data.get("phase") in phases else None,
+                "reason": data.get("reason") if data.get("reason") in reasons else None,
+                "code": data.get("code") if data.get("code") in codes else None,
+                "rpcCode": data.get("rpcCode") if type(data.get("rpcCode")) is int else None,
+                "stats": counters}), file=sys.stderr, flush=True)
+            raise RuntimeError("Real LSP diagnostic failed")
         page.wait_for_timeout(250)
     # Fixed synthetic fixture files only; report lengths, never raw contents.
     details = {}
