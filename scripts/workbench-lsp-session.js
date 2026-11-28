@@ -39,6 +39,26 @@ function boundedSnapshot(doc,root){
     if(!path.resolve(filename).startsWith(path.resolve(root)+'/')||!path.isAbsolute(filename))throw Error('outside workspace');
     return filename;
 }
+// pylsp 1.10.0's Pyflakes reporter uses len(document.lines[line]),
+// and Document.lines uses splitlines(True). The end can include LF/CRLF.
+// Normalize only that exact, identifiable diagnostic-only overshoot.
+// Do not alter completion/rename ranges, foreign sources or invalid starts.
+function normalizeDiagnostics(key,text,rows){
+    if(key!=='python')return rows;
+    const lines=text.split('\n');
+    return rows.map(d=>{
+        const a=d?.range?.start,b=d?.range?.end;
+        if(d?.source!=='pyflakes'||!a||!b||!Number.isSafeInteger(a.line)||a.line<0||
+            a.line!==b.line||a.line>=lines.length-1||!Number.isSafeInteger(a.character)||
+            !Number.isSafeInteger(b.character))return d;
+        const raw=lines[a.line],line=raw.endsWith('\r')?raw.slice(0,-1):raw;
+        // Python code-point lengths differ from UTF-16 for astral text.
+        // Do not guess coordinate conversions in that case.
+        if(/[\uD800-\uDFFF]/.test(line)||a.character<0||a.character>line.length||
+            b.character!==raw.length+1)return d;
+        return {...d,range:{...d.range,end:{line:b.line,character:line.length}}};
+    });
+}
 class Session{
     constructor(key,{root=ROOT,timeout=120000,spawnProcess=spawn,approval=null,projectIndex=false,toolRoot=TOOL_ROOT,nodeExecutable='/opt/nexus/workbench/node',home='/root'}={}){
         if(!Object.hasOwn(PROFILES,key))throw Error('unknown server');
@@ -137,7 +157,7 @@ class Session{
             // Clangd uses actual URI; version is mandatory, no stale projection.
             if(this.profile.snapshot?(p.version!==undefined&&p.version!==d.wireVersion):p.version!==d.wireVersion)return;
             if(p.diagnostics.length>2000)throw Error('diagnostic limit');
-            d.diagnostics=p.diagnostics;
+            d.diagnostics=normalizeDiagnostics(this.key,d.text,p.diagnostics);
             this.stats.diagnostics++;
             if(d.waiter&&d.waiter.accept(d.diagnostics)){
                 const w=d.waiter;d.waiter=null;clearTimeout(w.timer);w.resolve(d.diagnostics);
@@ -286,4 +306,4 @@ class Session{
         return this.closePromise;
     }
 }
-module.exports={Session,profileFor,PROFILES,LANGUAGES,TOOL_ROOT,ROOT};
+module.exports={Session,profileFor,PROFILES,LANGUAGES,TOOL_ROOT,ROOT,normalizeDiagnostics};
