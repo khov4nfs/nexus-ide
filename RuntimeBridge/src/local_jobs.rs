@@ -552,7 +552,7 @@ pub unsafe extern "C" fn nexus_live_lsp_change(version:u32,text:*const c_char)->
 #[no_mangle]
 pub extern "C" fn nexus_live_lsp_finish(version:u32)->*mut c_char{ffi(||lsp_control(version,None))}
 #[no_mangle]
-pub unsafe extern "C" fn nexus_live_lsp_document(version:u32,input:*const c_char)->*mut c_char{ffi(||match arg(input){Some(t)=>lsp_document_control(version,t),None=>fail("Missing document snapshot")})}
+pub unsafe extern "C" fn nexus_live_lsp_document(version:u32,input:*const c_char)->*mut c_char{ffi(||match arg(input){Some(t)=>lsp_document_control(version,&t),None=>fail("Missing document snapshot")})}
 /// # Safety
 /// Pointer must be valid NUL-terminated UTF-8 for the duration of the call.
 #[no_mangle]
