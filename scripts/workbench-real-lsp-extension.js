@@ -406,7 +406,7 @@ exports.activate=function(context){
         fs.writeFileSync(filename,'// Nexus real LSP acceptance',{flag:'wx'});
         accepted.add(f.filename);completed.delete(f.filename);
         if(f===fixtures.python)marker('nexus-extension-activated.marker','activated');
-        await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(filename)));
+        await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(filename)),{preview:false,preserveFocus:false});
     }
     context.subscriptions.push(vscode.commands.registerCommand('nexus.fixture.open',()=>openFixture(fixtures.python)));
     context.subscriptions.push(vscode.commands.registerCommand('nexus.fixture.cpp',()=>openFixture(fixtures.cpp)));
