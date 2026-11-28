@@ -30,8 +30,18 @@ def wait_for_guest_save(page, root, expected, phase, seconds=45):
                   file=sys.stderr, flush=True)
             return
         page.wait_for_timeout(250)
-    # No file contents, token or raw Playwright exception in diagnostics.
-    print(f"Workbench browser: {phase} not persisted: {checks}",
+    # Fixed synthetic fixture files only; report lengths, never raw contents.
+    details = {}
+    for name, value in expected.items():
+        if not checks.get(name):
+            try:
+                actual = (root / name).read_bytes()
+                details[name] = {"bytes": len(actual), "expectedBytes": len(value),
+                                 "lines": actual.count(b"\n")+1,
+                                 "expectedLines": value.count(b"\n")+1}
+            except OSError:
+                details[name] = {"missing": True}
+    print(f"Workbench browser: {phase} not persisted: {checks}, details={details}",
           file=sys.stderr, flush=True)
     raise TimeoutError("Guest save acknowledgement missing")
 
@@ -47,6 +57,23 @@ def save_from_palette(page):
     option.wait_for(state="visible", timeout=15000)
     option.click(timeout=5000)
     widget.first.wait_for(state="hidden", timeout=10000)
+
+def replace_editor_text(page, filename, text):
+    # Wait for the exact active tab, not a filename in the explorer or an
+    # editor from the preceding command. Use real clipboard paste: Chromium
+    # insertText is not a reliable multiline editor input event.
+    tab = page.locator(".tab.active").filter(has_text=filename)
+    tab.first.wait_for(state="visible")
+    editor = page.locator(".editor-instance .monaco-editor .view-lines:visible").first
+    editor.wait_for(state="visible")
+    editor.get_by_text("Nexus real LSP acceptance", exact=False).first.wait_for(state="visible")
+    editor.click()
+    page.evaluate("(text) => navigator.clipboard.writeText(text)", text)
+    page.keyboard.press("Meta+A")
+    page.keyboard.press("Meta+V")
+    # Wait for the actual edited view before saving through Workbench.
+    editor.get_by_text(text.split("\n")[0], exact=False).first.wait_for(state="visible")
+    return editor
 
 def run_command(page, title):
     page.keyboard.press("F1")
@@ -64,15 +91,10 @@ def exercise_c_family(page, root, language):
     initial = ("int broken = missing_nexus_cpp;\nstruct NexusCompletion { int nexus_value; };\nvoid probe() {\n    NexusCompletion item;\n    item"
                if cpp else "int broken = missing_nexus_c;\nstruct NexusC { int nexus_c_value; };\nvoid probe_c(void) {\n    struct NexusC item;\n    item")
     run_command(page, "Nexus: Open C++ CI Fixture" if cpp else "Nexus: Open C CI Fixture")
-    page.get_by_text(filename, exact=True).first.wait_for(state="visible")
-    editor = page.locator(".editor-instance .monaco-editor .view-lines:visible").first
-    editor.wait_for(state="visible")
-    editor.click()
-    page.keyboard.press("Meta+A")
-    page.keyboard.insert_text(initial)
+    editor = replace_editor_text(page, filename, initial)
     save_from_palette(page)
-    wait_for_guest_save(page, root, {filename: initial.encode(),
-                        "nexus-"+language+"-diagnostics.marker": b"clangd-18.1.3"}, language+" diagnostics", seconds=150)
+    wait_for_guest_save(page, root, {filename: initial.encode()}, language+" editor save", seconds=60)
+    wait_for_guest_save(page, root, {"nexus-"+language+"-diagnostics.marker": b"clangd-18.1.3"}, language+" diagnostics", seconds=150)
     page.locator(".monaco-editor .squiggly-error, .monaco-editor .squiggly-warning").first.wait_for(state="visible", timeout=30000)
     editor.click()
     page.keyboard.press("Meta+End")
@@ -126,6 +148,8 @@ def main():
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             context = browser.new_context(viewport={"width": 1280, "height": 900})
+            if real:
+                context.grant_permissions(["clipboard-read", "clipboard-write"], origin="http://127.0.0.1:18765")
             # No non-loopback HTTP downloads or analytics in the UI fixture.
             context.route("**/*", lambda route: route.continue_() if route.request.url.startswith("http://127.0.0.1:18765/") else route.abort())
             page = context.new_page()
@@ -180,13 +204,18 @@ def main():
                 raise TimeoutError("Installed fixture command unavailable")
             print("Workbench browser: await fixture editor", file=sys.stderr, flush=True)
             page.get_by_text(filename, exact=True).first.wait_for(state="visible")
-            editor = page.locator(".editor-instance .monaco-editor .view-lines").first
-            editor.wait_for(state="visible")
             print("Workbench browser: edit and save", file=sys.stderr, flush=True)
-            editor.click()
-            page.keyboard.press("Meta+A")
-            page.keyboard.insert_text(initial)
+            if real:
+                editor = replace_editor_text(page, filename, initial)
+            else:
+                editor = page.locator(".editor-instance .monaco-editor .view-lines").first
+                editor.wait_for(state="visible")
+                editor.click()
+                page.keyboard.press("Meta+A")
+                page.keyboard.insert_text(initial)
             save_from_palette(page)
+            if real:
+                wait_for_guest_save(page, root, {filename: initial.encode()}, "Python editor save", seconds=60)
             expected = {
                 "nexus-extension-activated.marker": b"activated",
                 "nexus-editor-saved.marker": b"saved",
