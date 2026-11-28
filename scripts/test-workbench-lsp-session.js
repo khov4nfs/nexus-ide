@@ -145,3 +145,33 @@ test('stopping before queued work starts never launches a child',async()=>{
     assert.equal(report.launches,0);
     assert.equal(f.messages.length,0);
 });
+
+test('pinned Pyflakes newline-inclusive diagnostic ends normalize without relaxing edit ranges',async()=>{
+    const {normalizeDiagnostics}=require('./workbench-lsp-session');
+    const row=(end,source='pyflakes',start=0)=>({source,message:"undefined name 'missing'",range:{start:{line:0,character:start},end:{line:0,character:end}},severity:1});
+    for(const [text,end] of [['missing\nnext',8],['missing\r\nnext',9]]){
+        const raw=row(end);
+        const projected=normalizeDiagnostics('python',text,[raw])[0];
+        assert.equal(projected.range.end.character,7);
+        assert.equal(projected.range.start.character,0);
+        assert.equal(raw.range.end.character,end);
+        assert.equal(projected.message,raw.message);
+    }
+    for(const [key,text,raw] of [
+        ['python','missing\nnext',row(99)],
+        ['python','missing\nnext',row(8,'other')],
+        ['python','missing\nnext',row(8,'pyflakes',9)],
+        ['python','missing',row(8)],
+        ['python','😀\nnext',row(3)],
+        ['clangd','missing\nnext',row(8)],
+    ])assert.deepEqual(normalizeDiagnostics(key,text,[raw]),[raw]);
+    const f=fake('python'),s=new Session('python',{spawnProcess:f.spawnProcess,timeout:1000});
+    try{
+        const pending=s.diagnostic(doc('a.py',1,'missing\nnext','python'),rows=>rows.some(r=>r.range.end.character===7));
+        const m=await until(()=>f.messages.find(x=>x.method==='textDocument/didOpen'));
+        f.emit({method:'textDocument/publishDiagnostics',params:{uri:m.params.textDocument.uri,diagnostics:[row(8)]}});
+        const result=await pending;
+        assert.equal(result[0].range.end.character,7);
+        assert.equal(s.stats.diagnostics,1);
+    }finally{assert.equal((await s.stop()).shutdownClean,true);}
+});
