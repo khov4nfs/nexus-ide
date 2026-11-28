@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
+# Homebrew bison is keg-only; select it explicitly for both CI entrypoints.
+export PATH="$(brew --prefix bison)/bin:$PATH"
+command -v bison
+bison --version
 utm_pin=3d4b8d8cb1ce93a8b1a9610695c12487685f0c15
 qemu_pin=6601422e1fff2da1376faafb1e4c2c5cdb2d8003
 mkdir -p Vendor RuntimeAssets
@@ -36,6 +40,9 @@ def function(name, body):
     start = s.index(name + " () {")
     end = s.index("\n}\n", start) + 2
     s = s[:start] + name + " () {\n" + body + "\n}" + s[end:]
+# bash echo does not expand \n by default. The upstream check sorts
+# a single literal string rather than two versions, even with Bison 3.8.2.
+replace('$(echo "$1\\n$2" | sort -V | head -n1)', '$(printf \'%s\\n\' "$1" "$2" | sort -V | head -n1)')
 function("download_all", """    mkdir -p "$BUILD_DIR"
     download $PKG_CONFIG_SRC
     download $FFI_SRC
