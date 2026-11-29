@@ -98,6 +98,14 @@ class TestDeviceAcceptance(unittest.TestCase):
                 d.ci.collect(root, pkg, commit, variant, ci_only_full_vm=True)))
             with self.assertRaises(ValueError):
                 d.package_identity(pkg)
+            manifest = pkg / "acceptance.json"
+            original = manifest.read_bytes()
+            relabeled = json.loads(original)
+            relabeled["ciOnlyFullVM"] = False
+            manifest.write_text(json.dumps(relabeled))
+            with self.assertRaises(ValueError):
+                d.package_identity(pkg)
+            manifest.write_bytes(original)
             identity = d.package_identity(pkg, commit, variant, allow_ci_only=True)
             self.assertTrue(identity["ciOnlyFullVM"])
             record = d.template(identity)
