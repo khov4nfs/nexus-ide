@@ -55,6 +55,7 @@ on:
       - 'scripts/build-real-workbench-vsix.py'
       - 'scripts/workbench-real-lsp-extension.js'
       - 'scripts/workbench-lsp-session.js'
+      - 'scripts/workbench-ts-fork.cjs'
       - 'scripts/test-workbench-lsp-session.js'
       - 'scripts/workbench-lsp-edits.js'
       - 'scripts/lsp-typescript/**'
@@ -878,6 +879,7 @@ jobs:
           export NEXUS_WORKBENCH_BROWSER_SCRIPT="$GITHUB_WORKSPACE/scripts/workbench-browser-probe.py"
           node --check scripts/workbench-real-lsp-extension.js
           node --check scripts/workbench-lsp-session.js
+          node --check scripts/workbench-ts-fork.cjs
           node --check scripts/workbench-lsp-edits.js
           node --test scripts/test-workbench-lsp-session.js scripts/test-workbench-lsp-edits.js
           python3 scripts/build-real-workbench-vsix.py "$RUNNER_TEMP/nexus-real-pylsp.vsix"
