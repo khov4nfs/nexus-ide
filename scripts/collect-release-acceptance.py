@@ -10,7 +10,9 @@ import re
 
 # Old independent verifiers and all detailed checks run earlier in the same
 # workflow. This gate also refuses incomplete/failed evidence inventories.
-def gates(variant, full_vm=False):
+def gates(variant, full_vm=False, ci_only_full_vm=False):
+    if ci_only_full_vm and (not full_vm or variant != "workbench"):
+        raise ValueError("CI-only VM gate requires Workbench + full VM")
     rows = {}
     for name in ("guest-evidence", "glibc-evidence"):
         rows[name] = ("macOS guest", {"ok": True, "shutdownError": None})
@@ -62,7 +64,7 @@ def gates(variant, full_vm=False):
         rows["workbench-real-lsp"] = ("macOS guest Chromium editor and persistent real Python 1.10.0 / clangd 18.1.3 for C and C++ via installed VSIX", {"ok": True, "shutdownClean": True, "nodeRuntimeVerified": True, "extensionDigestVerified": True, "extensionInstallVerified": True, "browserRequested": True, "extensionActivationVerified": True, "editorVerified": True, "lspVerified": True, "lspFixtureOnly": False, "realDiagnosticsVerified": True, "realCompletionVerified": True, "realServerVersion": "1.10.0", "persistentMultiLanguageVerified": True, "crossFileDefinitionReferencesRenameVerified": True, "typescriptJavaScriptRealVerified": True, "clangdVersion": "18.1.3"})
     if full_vm:
         rows["full-vm-host"] = ("Linux ARM64 host TCI kernel Docker Compose restricted networking", {"ok": True, "tciBuildVerified": True, "linuxKernelBootVerified": True, "dockerEngineInHostTCIVerified": True, "composeInHostTCIVerified": True, "composeNetworkVerified": True, "loopbackForwardVerified": True, "internetTLSVerified": True, "registryPullVerified": True, "restrictedRegistryEgressBlocked": True, "cleanShutdown": True, "physicalDeviceVerified": False})
-        rows["full-vm-build"] = ("iPhoneOS Release app VM framework and source inventory", {"ok": True, "iosBackendCompiled": True, "physicalDeviceVerified": False, "ownerDistributionRecordMatched": True})
+        rows["full-vm-build"] = ("iPhoneOS Release app VM framework and source inventory", {"ok": True, "iosBackendCompiled": True, "physicalDeviceVerified": False, "ownerDistributionRecordMatched": not ci_only_full_vm})
     return rows
 
 def read_json(path):
@@ -78,7 +80,7 @@ def equal(value, expected):
     # bool is an int subclass: do not accept 1 instead of true.
     return type(value) is type(expected) and value == expected
 
-def collect(evidence, package, commit, variant):
+def collect(evidence, package, commit, variant, ci_only_full_vm=False):
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or variant not in ("ubuntu", "workbench"):
         raise ValueError("Invalid commit or variant")
     build, build_sha = read_json(package / "build.json")
@@ -99,7 +101,7 @@ def collect(evidence, package, commit, variant):
         raise ValueError("Invalid VM build scope")
     reports = []
     real_vsix_sha = None
-    for name, (scope, required) in gates(variant, full_vm).items():
+    for name, (scope, required) in gates(variant, full_vm, ci_only_full_vm).items():
         path = evidence / ("nexus-" + name + ".json")
         obj, digest = read_json(path)
         for key, expected in required.items():
@@ -123,7 +125,7 @@ def collect(evidence, package, commit, variant):
         "workbenchRealVSIXSha256": real_vsix_sha,
         "physicalDeviceVerified": False, "realProviderAuthVerified": False,
         "realProviderInferenceVerified": False, "productionReady": False,
-        "fullVMIncluded": full_vm, "containerBackend": "embedded-user-mode-and-qemu-tci-candidate" if full_vm else "embedded-user-mode", "dockerEngineVerified": False, "composeVerified": False, "fullSystemVMVerified": False,
+        "fullVMIncluded": full_vm, "ciOnlyFullVM": ci_only_full_vm, "containerBackend": "embedded-user-mode-and-qemu-tci-candidate" if full_vm else "embedded-user-mode", "dockerEngineVerified": False, "composeVerified": False, "fullSystemVMVerified": False,
         "remaining": ["signed physical iPhone acceptance", "real imported provider binaries and auth/inference",
                       "workbench editor/extension activation and LSP", "license and source obligations",
                       "full-system VM/Docker physical-device acceptance" if full_vm else "full-system VM/Docker not included"],
@@ -135,8 +137,9 @@ if __name__ == "__main__":
     p.add_argument("--package", type=Path, required=True)
     p.add_argument("--commit", required=True)
     p.add_argument("--variant", required=True, choices=("ubuntu", "workbench"))
+    p.add_argument("--ci-only-full-vm", action="store_true", help="Internal Workbench + VM regression; no distribution approval or delivery")
     a = p.parse_args()
-    report = collect(a.evidence, a.package, a.commit, a.variant)
+    report = collect(a.evidence, a.package, a.commit, a.variant, a.ci_only_full_vm)
     with (a.package / "acceptance.json").open("x") as out:
         json.dump(report, out, indent=2, sort_keys=True)
         out.write("\n")
