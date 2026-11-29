@@ -54,3 +54,19 @@ No final workflow was dispatched and no real iPhone run has been performed by th
 ## Extended project LSP device checks
 
 Follow [reviewed-project-lsp.md](reviewed-project-lsp.md). In one native live LSP session, review and send saved A, B, and edited A; confirm independent diagnostic content, stale-generation rejection, no cross-file semantic claim and clean shutdown. For Workbench, run the real synthetic cross-file acceptance command and inspect both saved files; also run Review Symbol Rename and Review Refactoring on a separate trusted test project, review all files and verify no edits are applied when cancelled or stale. Test optional reviewed toolchains separately when actually staged; record exact versions and do not mark unavailable server/refactor capabilities as passed. No device evidence has been collected by this change.
+
+## Final candidate handoff after the combined CI gate
+
+The PR Workbench lane now builds the actual Release iPhoneOS app with `NEXUS_FULL_VM` and its staged Workbench rootfs. The plain Ubuntu PR lane remains unchanged. The Workbench lane requires same-run ARM64 host TCI Linux/Docker/Compose/network evidence, existing guest/ACP/native LSP gates, actual Chromium Workbench LSP and the exact tested VSIX. It packages and structurally re-verifies the single integrated IPA and generates a pristine device template. Its manifest and template are marked `ciOnlyFullVM: true`; only metadata and source-review inputs are uploaded, not the IPA. The release verifier rejects the CI-only scope. This does not test QEMU or WKWebView on an iPhone.
+
+After the combined PR gate succeeds and is merged:
+
+1. Download `integrated-vm-source-review` from the successful integrated workflow. Review actual source inventory and notices together with all other components, as described in [full-vm-distribution.md](full-vm-distribution.md). The owner must decide and commit the root LICENSE and the exact distribution record, and make the verified corresponding-source archive available. Do not manufacture an approval or reuse an inventory hash if the build changes.
+2. Run [Experimental iOS guest build](https://github.com/khov4nfs/nexus-ide/actions/workflows/guest-probe.yml) on **main** with `variant=workbench`, `full_vm=true`, `license_reviewed=true` only after review, and `publish_prerelease=false` for a test artifact (or true only when public prerelease distribution has explicitly been approved). This reruns all gates against that final commit and checks the exact source inventory and corresponding-source archive.
+3. Download `NexusIDE-integrated-unsigned` from that successful manual run. It contains the unsigned IPA, SHA256SUMS, build.json, acceptance.json, untouched device-record-template.json, exact tested nexus-real-pylsp.vsix and WORKBENCH-VSIX-SHA256, and full-vm-distribution-review.json. Verify the IPA and VSIX hashes; confirm `variant=workbench`, `fullVMIncluded=true`, `ciOnlyFullVM=false` in acceptance.json and the exact main commit. Re-run the verifier from that commit before signing:
+
+       python3 scripts/verify-device-acceptance.py --package ./candidate --record ./candidate/device-record-template.json --verify-release-template --expected-commit <exact-main-sha> --expected-variant workbench
+
+4. Prepare a separate reviewed ARM64 Linux VM import image using the documented local script; do not treat the host smoke disk as a shipped image. Install the exact IPA through SideStore or another legitimate signing method and follow the complete device checks above. The CI-only template must not be used for device results.
+
+The GitHub connector has no workflow-dispatch write action in this session. No owner approval, public release, actual final IPA delivery or physical device acceptance is claimed by this change.

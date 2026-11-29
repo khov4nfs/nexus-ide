@@ -39,7 +39,7 @@ def sha_file(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
-def package_identity(package, expected_commit=None, expected_variant=None):
+def package_identity(package, expected_commit=None, expected_variant=None, allow_ci_only=False):
     build, build_sha = ci.read_json(package / "build.json")
     report, report_sha = ci.read_json(package / "acceptance.json")
     commit, variant = build.get("commit"), build.get("variant")
@@ -61,7 +61,10 @@ def package_identity(package, expected_commit=None, expected_variant=None):
     full_vm = build.get("fullVMIncluded", False)
     if type(full_vm) is not bool or report.get("fullVMIncluded", False) is not full_vm:
         raise ValueError("VM scope mismatch")
-    expected = {"nexus-" + key + ".json": scope for key, (scope, _) in ci.gates(variant, full_vm).items()}
+    ci_only = report.get("ciOnlyFullVM", False)
+    if type(ci_only) is not bool or (ci_only and not allow_ci_only):
+        raise ValueError("CI-only full VM package is not eligible for device delivery")
+    expected = {"nexus-" + key + ".json": scope for key, (scope, _) in ci.gates(variant, full_vm, ci_only).items()}
     rows = report.get("checks")
     if not isinstance(rows, list) or len(rows) != len(expected) or any(
         not isinstance(row, dict) or not isinstance(row.get("file"), str) or row.get("scope") != expected.get(row["file"]) or row.get("passed") is not True or
@@ -79,6 +82,8 @@ def package_identity(package, expected_commit=None, expected_variant=None):
         identity["workbenchRealVSIXSha256"] = vsix_sha
     if full_vm:
         identity["fullVMIncluded"] = True
+    if ci_only:
+        identity["ciOnlyFullVM"] = True
     return identity
 
 def required(variant, full_vm=False):
@@ -96,7 +101,9 @@ def template(identity):
         "checks": {k: {"passed": False, "evidenceSha256": ""} for k in required(identity["variant"], identity.get("fullVMIncluded", False))},
     }
 
-def verify_release_template(identity, record):
+def verify_release_template(identity, record, ci_only=False):
+    if identity.get("ciOnlyFullVM", False) is not ci_only:
+        raise ValueError("CI-only and release templates cannot be interchanged")
     # Exact pristine template only: never ship an operator-completed record.
     expected = template(identity)
     if json.dumps(record, sort_keys=True) != json.dumps(expected, sort_keys=True):
@@ -104,6 +111,8 @@ def verify_release_template(identity, record):
 
 
 def validate(identity, record, evidence_dir):
+    if identity.get("ciOnlyFullVM", False):
+        raise ValueError("CI-only package cannot be used for device acceptance")
     if set(record) != {"schemaVersion", "package", "operatorAcknowledgesManualReview", "device", "versions", "checks"} or type(record["schemaVersion"]) is not int or record["schemaVersion"] != 1 or record["package"] != identity:
         raise ValueError("Record schema or package identity mismatch")
     if record["operatorAcknowledgesManualReview"] is not True:
@@ -157,21 +166,27 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--initialize", action="store_true")
     mode.add_argument("--verify-release-template", action="store_true")
+    mode.add_argument("--verify-ci-template", action="store_true")
+    parser.add_argument("--ci-only-full-vm", action="store_true", help="Allow CI-only package initialization, never release or device acceptance")
     parser.add_argument("--expected-commit")
     parser.add_argument("--expected-variant", choices=("ubuntu", "workbench"))
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    identity = package_identity(args.package, args.expected_commit, args.expected_variant)
+    if args.ci_only_full_vm and not args.initialize:
+        parser.error("--ci-only-full-vm is only valid with --initialize")
+    identity = package_identity(args.package, args.expected_commit, args.expected_variant, allow_ci_only=args.ci_only_full_vm or args.verify_ci_template)
+    if args.ci_only_full_vm and identity.get("ciOnlyFullVM") is not True:
+        raise ValueError("Expected CI-only full VM package")
     if args.initialize:
         with args.record.open("x") as f:
             json.dump(template(identity), f, indent=2, sort_keys=True)
             f.write("\n")
-    elif args.verify_release_template:
+    elif args.verify_release_template or args.verify_ci_template:
         if args.expected_commit is None or args.expected_variant is None:
             parser.error("Release verification requires expected commit and variant")
         record, _ = ci.read_json(args.record)
-        verify_release_template(identity, record)
+        verify_release_template(identity, record, ci_only=args.verify_ci_template)
         # Re-run the structural ZIP/Mach-O verifier on the downloaded archive,
         # without signing or extracting any user files.
         package_spec = importlib.util.spec_from_file_location("package_ipa", Path(__file__).with_name("package-ipa.py"))
@@ -182,7 +197,7 @@ if __name__ == "__main__":
         build, _ = ci.read_json(args.package / "build.json")
         if any(not ci.equal(build.get(key), value) for key, value in facts.items()):
             raise ValueError("Downloaded IPA structure differs from build metadata")
-        print("Verified exact release candidate and untouched device acceptance template")
+        print("Verified exact CI-only package and template (not deliverable)" if args.verify_ci_template else "Verified exact release candidate and untouched device acceptance template")
     else:
         if args.evidence is None or args.output is None:
             parser.error("--evidence and --output required")
