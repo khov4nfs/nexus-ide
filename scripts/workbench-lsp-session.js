@@ -29,8 +29,11 @@ function reviewedProfile(key,approval,toolRoot=TOOL_ROOT,nodeExecutable='/opt/ne
     try{const buf=Buffer.alloc(65536);let n;while((n=fs.readSync(fd,buf,0,buf.length,null))!==0)hash.update(buf.subarray(0,n));}finally{fs.closeSync(fd);}
     if(hash.digest('hex')!==approval.sha256)throw Error('server digest mismatch');
     const flags=['--no-opt','--no-sparkplug','--no-maglev','--no-lazy','--liftoff-only','--single-threaded','--v8-pool-size=1'];
-    const initializationOptions=key==='typescript'?{...p.initializationOptions,tsserver:{path:path.join(toolRoot,'typescript/node_modules/typescript/lib/tsserver.js')}}:p.initializationOptions;
-    return {...p,initializationOptions,command:p.node?nodeExecutable:entry,args:p.node?[...flags,entry,...p.args]:p.args,reviewedVersion:approval.version};
+    const childEntry=path.join(toolRoot,'typescript/node_modules/typescript/lib/tsserver.js');
+    const initializationOptions=key==='typescript'?{...p.initializationOptions,maxTsServerMemory:256,tsserver:{path:childEntry,useSyntaxServer:'never'}}:p.initializationOptions;
+    const preload=key==='typescript'?['--require',path.join(__dirname,'workbench-ts-fork.cjs')]:[];
+    const childEnv=key==='typescript'?{NEXUS_TS_CHILD_ENTRY:childEntry,NEXUS_TS_CHILD_NODE:nodeExecutable}:{};
+    return {...p,initializationOptions,childEnv,command:p.node?nodeExecutable:entry,args:p.node?[...flags,...preload,entry,...p.args]:p.args,reviewedVersion:approval.version};
 }
 function boundedSnapshot(doc,root){
     if(!doc||typeof doc.uri!=='string'||typeof doc.text!=='string'||!Number.isSafeInteger(doc.version)||doc.version<1||
@@ -185,7 +188,7 @@ class Session{
         this.starting=(async()=>{
             const p=this.profile.optional?reviewedProfile(this.key,this.approval,this.toolRoot,this.nodeExecutable):this.profile;
             this.child=this.spawnProcess(p.command,p.args,{cwd:this.root,stdio:['pipe','pipe','ignore'],
-                env:{PATH:p.optional?path.join(this.toolRoot,'bin')+':/usr/bin:/bin':'/usr/bin:/bin',HOME:this.home,LANG:'C.UTF-8',PYTHONFAULTHANDLER:'1',GOPROXY:'off',GOSUMDB:'off',GOTOOLCHAIN:'local',CARGO_NET_OFFLINE:'true',ISH_NODE_NO_ARG_INJECTION:'1'}});
+                env:{PATH:p.optional?path.join(this.toolRoot,'bin')+':/usr/bin:/bin':'/usr/bin:/bin',HOME:this.home,LANG:'C.UTF-8',PYTHONFAULTHANDLER:'1',GOPROXY:'off',GOSUMDB:'off',GOTOOLCHAIN:'local',CARGO_NET_OFFLINE:'true',ISH_NODE_NO_ARG_INJECTION:'1',...p.childEnv}});
             this.stats.launches++;
             this.exited=new Promise(resolve=>this.child.once('close',(code,signal)=>{this.stats.processExited=true;resolve({code,signal});}));
             this.child.on('error',e=>this.fail(e));
