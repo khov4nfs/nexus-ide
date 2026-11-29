@@ -6,7 +6,6 @@ import Foundation
 public struct LocalGuestStore: Sendable {
     public enum Failure: Error { case invalid, dirty, incompatible }
     public let directory: URL
-    private let fm = FileManager.default
     private var state: URL { directory.appendingPathComponent("nexus-state") }
     private var provenance: URL { directory.appendingPathComponent("provenance.txt") }
     public init(directory: URL) { self.directory = directory }
@@ -35,6 +34,7 @@ public struct LocalGuestStore: Sendable {
         return try Data(contentsOf: url)
     }
     public func prepare(from bundled: URL) throws -> URL {
+        let fm = FileManager()
         guard valid(bundled) else { throw Failure.invalid }
         let identity = try smallRead(bundled.appendingPathComponent("provenance.txt"))
         if fm.fileExists(atPath: directory.path) {
@@ -62,6 +62,7 @@ public struct LocalGuestStore: Sendable {
     }
     /// Explicit destructive reset only while no guest is running.
     public func reset() throws {
+        let fm = FileManager()
         guard fm.fileExists(atPath: directory.path) else { return }
         guard folder(directory) else { throw Failure.invalid }
         try fm.removeItem(at: directory)
