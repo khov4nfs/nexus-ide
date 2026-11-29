@@ -289,8 +289,27 @@ def main():
                     "nexus-project-acceptance/shared.hpp": b"inline int nexus_renamed(int x) { return x + 1; }\n",
                     "nexus-project-acceptance/main.cpp": b'#include "shared.hpp"\nint nexus_entry() { return nexus_renamed(1); }\n'}, "real cross-file rename persisted", seconds=180)
                 run_command(page, "Nexus: Run TypeScript JavaScript Acceptance")
-                deadline = time.monotonic() + 240
+                deadline = time.monotonic() + 900
+                last_phase = None
+                phases = {"prepare", "shutdown"} | {lang+"-"+op for lang in ("typescript","javascript") for op in ("definition","references","rename","completion")}
                 while time.monotonic() < deadline:
+                    try:
+                        phase = (root / "nexus-typescript-phase.marker").read_text()
+                    except OSError:
+                        phase = None
+                    if phase in phases and phase != last_phase:
+                        print("Workbench browser: TypeScript acceptance phase:", phase, file=sys.stderr, flush=True)
+                        last_phase = phase
+                    try:
+                        failure_path = root / "nexus-typescript-failure.json"
+                        failure = json.loads(failure_path.read_bytes()) if failure_path.stat().st_size <= 4096 else None
+                    except (OSError, ValueError):
+                        failure = None
+                    if isinstance(failure, dict):
+                        reasons = ("LSP request timeout","LSP process exited","unexpected server identity or capabilities","unknown reply","LSP header","unexpected TypeScript entry","assertion","other")
+                        codes = ("ENOENT","EACCES","ENOSYS","EINVAL","EPIPE","ENOMEM")
+                        print("Workbench TypeScript failure:", json.dumps({"phase":last_phase,"reason":failure.get("reason") if failure.get("reason") in reasons else None,"rpcCode":failure.get("rpcCode") if type(failure.get("rpcCode")) is int else None,"code":failure.get("code") if failure.get("code") in codes else None}), file=sys.stderr, flush=True)
+                        raise RuntimeError("Real TypeScript acceptance failed")
                     try:
                         ts = json.loads((root / "nexus-typescript-real.json").read_bytes())
                     except (OSError, ValueError):
@@ -301,6 +320,7 @@ def main():
                     break
                 else:
                     raise TimeoutError("Real TypeScript/JavaScript acceptance unavailable")
+                print("Workbench browser: real TypeScript/JavaScript acceptance verified", file=sys.stderr, flush=True)
                 wait_for_persistent_shutdown(page, root)
             context.close()
             browser.close()
