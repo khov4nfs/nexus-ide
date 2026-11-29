@@ -99,8 +99,10 @@ jobs:
           python3 scripts/verify-full-vm-distribution.py
   vm-host:
     needs: vm-release-review
-    if: github.event_name == 'workflow_dispatch' && inputs.full_vm
+    if: always() && !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full_vm && needs.vm-release-review.result == 'success'))
     uses: ./.github/workflows/vm-tci-research.yml
+    with:
+      integrated: true
   prepare-real-pylsp:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
@@ -154,13 +156,13 @@ jobs:
           retention-days: 3
   cross-build:
     needs: [prepare-real-pylsp, native-language-host, vm-release-review, vm-host]
-    if: always() && !cancelled() && needs.prepare-real-pylsp.result == 'success' && needs.native-language-host.result == 'success' && (!inputs.full_vm || (needs.vm-release-review.result == 'success' && needs.vm-host.result == 'success'))
+    if: always() && !cancelled() && needs.prepare-real-pylsp.result == 'success' && needs.native-language-host.result == 'success' && (github.event_name != 'pull_request' || needs.vm-host.result == 'success') && (!inputs.full_vm || (needs.vm-release-review.result == 'success' && needs.vm-host.result == 'success'))
     strategy:
       fail-fast: false
       matrix:
         variant: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu","workbench"]') || fromJSON(format('["{0}"]', inputs.variant || 'ubuntu')) }}
-    runs-on: ${{ inputs.full_vm && 'macos-26' || 'macos-15' }}
-    timeout-minutes: ${{ inputs.full_vm && 260 || 150 }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm) && 'macos-26' || 'macos-15' }}
+    timeout-minutes: ${{ ((github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm) && 260 || 150 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -950,13 +952,13 @@ jobs:
             ${{ runner.temp }}/nexus-workbench-real-lsp.json
           if-no-files-found: warn
       - name: Download successful full-system regression from this run
-        if: github.event_name == 'workflow_dispatch' && inputs.full_vm
+        if: (github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm
         uses: actions/download-artifact@v4
         with:
           name: vm-tci-host-research
           path: ${{ runner.temp }}/full-vm-host
-      - name: Cross-compile reviewed full-system backend for final Release
-        if: github.event_name == 'workflow_dispatch' && inputs.full_vm
+      - name: Cross-compile pinned full-system backend for integrated Release
+        if: (github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm
         run: |
           cp "$RUNNER_TEMP/full-vm-host/vm-tci-host-evidence.json" "$RUNNER_TEMP/nexus-full-vm-host.json"
           brew install bison pkg-config gettext glib-utils libgpg-error nasm make cmake spirv-llvm-translator libxcb libxrandr
@@ -965,14 +967,29 @@ jobs:
           "$RUNNER_TEMP/nexus-vm-python/bin/python" -m pip install six pyparsing pyyaml setuptools distlib mako
           export PATH="$RUNNER_TEMP/nexus-vm-python/bin:$PATH"
           bash scripts/build-ios-vm.sh
+      - name: Validate owner-reviewed corresponding source before delivery
+        if: github.event_name == 'workflow_dispatch' && inputs.full_vm
+        run: |
+          set -euo pipefail
           python3 scripts/verify-full-vm-distribution.py --inventory RuntimeAssets/full-vm/source-inventory.json
           source_url="$(python3 scripts/verify-full-vm-distribution.py --print-source-url)"
           curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --max-filesize 2147483648 --max-time 600 "$source_url" -o "$RUNNER_TEMP/vm-corresponding-source"
           python3 scripts/verify-full-vm-distribution.py --inventory RuntimeAssets/full-vm/source-inventory.json --archive "$RUNNER_TEMP/vm-corresponding-source"
+      - name: Upload full VM source inventory and notices for review (no IPA)
+        if: always() && ((github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm)
+        uses: actions/upload-artifact@v4
+        with:
+          name: integrated-vm-source-review
+          path: |
+            RuntimeAssets/full-vm/source-inventory.json
+            RuntimeAssets/full-vm/provenance.json
+            RuntimeAssets/full-vm/DependencyNotices/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Build and verify integrated Release IPA
         env:
           VARIANT: ${{ matrix.variant }}
-          FULL_VM: ${{ inputs.full_vm && 'true' || 'false' }}
+          FULL_VM: ${{ ((github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm) && 'true' || 'false' }}
         run: |
           vm_flags=""
           if [[ "$FULL_VM" == true ]]; then vm_flags=NEXUS_FULL_VM; fi
@@ -985,7 +1002,7 @@ jobs:
           (cd "$RUNNER_TEMP/nexus-integrated-ipa" && shasum -a 256 nexus-real-pylsp.vsix > WORKBENCH-VSIX-SHA256)
       - name: Bind full VM build scope and distribution record
         env:
-          FULL_VM: ${{ inputs.full_vm && 'true' || 'false' }}
+          FULL_VM: ${{ ((github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm) && 'true' || 'false' }}
         run: |
           python3 - <<'PY'
           import json, os, pathlib, shutil
@@ -995,24 +1012,38 @@ jobs:
           expected = os.environ["FULL_VM"] == "true"
           assert build["fullVMIncluded"] is expected
           if expected:
-              review = pathlib.Path("docs/full-vm-distribution-review.json")
-              approved = json.loads(review.read_text())
-              assert build["fullVMSourceInventorySHA256"] == approved["sourceInventorySHA256"]
-              shutil.copyfile(review, package / "full-vm-distribution-review.json")
+              ci_only = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+              if not ci_only:
+                  review = pathlib.Path("docs/full-vm-distribution-review.json")
+                  approved = json.loads(review.read_text())
+                  assert build["fullVMSourceInventorySHA256"] == approved["sourceInventorySHA256"]
+                  shutil.copyfile(review, package / "full-vm-distribution-review.json")
               (root / "nexus-full-vm-build.json").write_text(json.dumps({
                   "ok": True, "iosBackendCompiled": True, "physicalDeviceVerified": False,
-                  "ownerDistributionRecordMatched": True, "commit": build["commit"],
+                  "ownerDistributionRecordMatched": not ci_only, "commit": build["commit"],
                   "ipaSha256": build["sha256"], "sourceInventorySHA256": build["fullVMSourceInventorySHA256"]
               }, indent=2))
           PY
       - name: Bind completed CI evidence to exact integrated IPA
         env:
           VARIANT: ${{ matrix.variant }}
-        run: python3 scripts/collect-release-acceptance.py --evidence "$RUNNER_TEMP" --package "$RUNNER_TEMP/nexus-integrated-ipa" --commit "$GITHUB_SHA" --variant "$VARIANT"
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$VARIANT" == workbench ]]; then args+=(--ci-only-full-vm); fi
+          python3 scripts/collect-release-acceptance.py --evidence "$RUNNER_TEMP" --package "$RUNNER_TEMP/nexus-integrated-ipa" --commit "$GITHUB_SHA" --variant "$VARIANT" "${args[@]}"
       - name: Create untouched device acceptance template bound to exact IPA
         env:
           VARIANT: ${{ matrix.variant }}
-        run: python3 scripts/verify-device-acceptance.py --package "$RUNNER_TEMP/nexus-integrated-ipa" --record "$RUNNER_TEMP/nexus-integrated-ipa/device-record-template.json" --initialize --expected-commit "$GITHUB_SHA" --expected-variant "$VARIANT"
+        run: |
+          args=()
+          verify_mode=--verify-release-template
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$VARIANT" == workbench ]]; then
+            args+=(--ci-only-full-vm)
+            verify_mode=--verify-ci-template
+          fi
+          package="$RUNNER_TEMP/nexus-integrated-ipa"
+          python3 scripts/verify-device-acceptance.py --package "$package" --record "$package/device-record-template.json" --initialize --expected-commit "$GITHUB_SHA" --expected-variant "$VARIANT" "${args[@]}"
+          python3 scripts/verify-device-acceptance.py --package "$package" --record "$package/device-record-template.json" "$verify_mode" --expected-commit "$GITHUB_SHA" --expected-variant "$VARIANT"
       - name: Upload acceptance metadata (no IPA)
         uses: actions/upload-artifact@v4
         with:
@@ -1030,6 +1061,9 @@ jobs:
           path: ${{ runner.temp }}/nexus-integrated-ipa/*
           if-no-files-found: error
           retention-days: 14
+      - name: Remove non-deliverable CI package
+        if: always() && github.event_name == 'pull_request'
+        run: rm -rf "$RUNNER_TEMP/nexus-integrated-ipa"
       - name: Record scope
         run: echo "Unsigned Release IPA verified structurally; no physical device evidence. Linked guest artifact distribution requires owner license review. No AGY binary."
   publish-integrated:
