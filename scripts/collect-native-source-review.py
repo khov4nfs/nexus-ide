@@ -11,7 +11,6 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tarfile
-import tempfile
 
 
 def digest(path):
@@ -85,7 +84,7 @@ def find_input(root, name, expected):
     return sorted(candidates)[0]
 
 
-def collect(root, output, workbench):
+def collect(root, output, workbench, cargo_vendor=None):
     root = root.resolve()
     vm = root / "RuntimeAssets/full-vm"
     inventory_path = vm / "source-inventory.json"
@@ -148,6 +147,18 @@ def collect(root, output, workbench):
             path = root / relative
             if path.is_file():
                 add_file(archive, path, "evidence/" + relative)
+        if cargo_vendor:
+            if not cargo_vendor.is_dir() or cargo_vendor.is_symlink():
+                raise ValueError("Invalid Cargo vendor directory")
+            crates = sorted(cargo_vendor.iterdir())
+            if not crates or any(not p.is_dir() or p.is_symlink() or not (p / ".cargo-checksum.json").is_file() for p in crates):
+                raise ValueError("Missing Cargo vendor checksums")
+            for crate in crates:
+                for p in sorted(crate.rglob("*")):
+                    if p.is_symlink():
+                        raise ValueError("Unexpected Cargo source symlink")
+                    if p.is_file():
+                        add_file(archive, p, "cargo-vendor/" + p.relative_to(cargo_vendor).as_posix())
         if workbench:
             tracked_tree(archive, workbench, "OpenVSCode", revisions)
             if revisions["OpenVSCode"] != "4ffe2270acdf711bbefecc3e8c79f4b3631640e5":
@@ -160,8 +171,9 @@ def collect(root, output, workbench):
         "verifiedVMSourceEntries": sources, "verifiedFirmwareHashes": len(inventory["firmwareSHA256"]),
         "verifiedNoticeHashes": len(inventory["noticeSHA256"]),
         "ownerApproved": False, "correspondingSourceComplete": False,
+        "cargoVendorCaptured": cargo_vendor is not None,
         "remaining": ["Resolve GPLv2/GPLv3 combined-work rights",
-                      "Exact Rust crate sources and build-generated inputs",
+                      "Review Rust crate coverage and build-generated inputs",
                       "Exact Ubuntu source packages and notices for shipped rootfs",
                       "Exact OpenVSCode/Node build dependencies and npm source coverage",
                       "Firmware source and static dependency correspondence, relinking obligations",
@@ -177,5 +189,6 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--workbench-source", type=Path)
+    parser.add_argument("--cargo-vendor", type=Path)
     args = parser.parse_args()
-    collect(args.root, args.output, args.workbench_source)
+    collect(args.root, args.output, args.workbench_source, args.cargo_vendor)
