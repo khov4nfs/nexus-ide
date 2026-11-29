@@ -398,9 +398,13 @@ exports.activate=function(context){
             const entry=path.join(TOOL_ROOT,PROFILES.typescript.entry);
             const digest=require('crypto').createHash('sha256').update(fs.readFileSync(entry)).digest('hex');
             if(digest!=='557a242e685e6b49967597a8d33934190f391090c763a0d344b9e7211e55b5dd')throw Error('unexpected TypeScript entry');
-            const report=await require('./test-real-typescript-lsp.js').run(TOOL_ROOT);
+            const report=await require('./test-real-typescript-lsp.js').run(TOOL_ROOT,phase=>marker('nexus-typescript-phase.marker',phase));
             marker('nexus-typescript-real.json',JSON.stringify(report));
-        }catch(_){vscode.window.showWarningMessage('Real TypeScript/JavaScript acceptance failed');}
+        }catch(e){
+            const reason=['LSP request timeout','LSP process exited','unexpected server identity or capabilities','unknown reply','LSP header','unexpected TypeScript entry'].includes(e?.message)?e.message:e?.code==='ERR_ASSERTION'?'assertion':'other';
+            marker('nexus-typescript-failure.json',JSON.stringify({reason,rpcCode:Number.isSafeInteger(e?.rpcCode)?e.rpcCode:null,code:['ENOENT','EACCES','ENOSYS','EINVAL','EPIPE','ENOMEM'].includes(e?.code)?e.code:null}));
+            vscode.window.showWarningMessage('Real TypeScript/JavaScript acceptance failed');
+        }
         finally{projectBusy=false;}
     }));
     context.subscriptions.push(vscode.commands.registerCommand('nexus.lsp.approve',approveOptional));
