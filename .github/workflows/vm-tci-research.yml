@@ -2,6 +2,11 @@ name: Full-system TCI research gate
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      integrated:
+        description: Invoked from the integrated candidate workflow
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'scripts/prepare-full-vm-image.sh'
@@ -14,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vm-tci-${{ github.event.pull_request.number || github.run_id }}
+  group: vm-tci-${{ inputs.integrated && 'integrated' || 'standalone' }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   host-tci:
