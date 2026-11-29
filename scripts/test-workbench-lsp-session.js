@@ -175,3 +175,27 @@ test('pinned Pyflakes newline-inclusive diagnostic ends normalize without relaxi
         assert.equal(s.stats.diagnostics,1);
     }finally{assert.equal((await s.stop()).shutdownClean,true);}
 });
+
+test('TypeScript child fork preserves reviewed interpreter flags and rejects other entries or flags',()=>{
+    const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+    const {checkedFork,flags}=require('./workbench-ts-fork.cjs');
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'nexus-ts-fork-'));
+    try{
+        const entry=path.join(fs.realpathSync(root),'tsserver.js');
+        fs.writeFileSync(entry,'');
+        let calls=0;
+        const fork=checkedFork((modulePath,args,opts)=>{
+            calls++;
+            assert.equal(modulePath,entry);
+            assert.deepEqual(args,['--useNodeIpc']);
+            assert.equal(opts.execPath,process.execPath);
+            assert.deepEqual(opts.execArgv,[...flags,'--max-old-space-size=256']);
+            assert.equal(opts.silent,true);
+            return 42;
+        },entry,process.execPath);
+        assert.equal(fork(entry,['--useNodeIpc'],{silent:true,execArgv:['--max-old-space-size=256']}),42);
+        assert.throws(()=>fork(entry,['--useNodeIpc'],{execArgv:['--inspect']}),/Unreviewed TypeScript child flags/);
+        assert.throws(()=>fork(path.join(root,'other.js'),[],{}),/Unreviewed TypeScript child entry/);
+        assert.equal(calls,1);
+    }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
