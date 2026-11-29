@@ -16,11 +16,11 @@ on:
         type: boolean
         default: true
       license_reviewed:
-        description: I have reviewed redistribution rights and will satisfy all source/notice obligations for the public IPA
+        description: Explicit redistribution approval (ignored in personal_test mode)
         type: boolean
         default: false
       publish_prerelease:
-        description: Publish test IPA to Releases (main only, requires license review)
+        description: Publish reviewed IPA to Releases (ignored when personal_test is enabled)
         type: boolean
         default: false
   pull_request:
@@ -110,8 +110,9 @@ jobs:
           if [[ "$PERSONAL_TEST" == true ]]; then
             test "$FULL_VM" = true
             test "$VARIANT" = workbench
-            test "$PUBLISH" = false
-            test "$LICENSE_REVIEWED" = false
+            if [[ "$PUBLISH" == true || "$LICENSE_REVIEWED" == true ]]; then
+              echo "::warning::personal_test takes precedence; publish_prerelease and license_reviewed inputs are ignored. No GitHub Release or distribution approval."
+            fi
             echo "::warning::Unsigned test artifact is accessible to repository readers; this is not private delivery or license approval."
           else
             test "$LICENSE_REVIEWED" = true
@@ -1134,7 +1135,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload unsigned iPhone test artifact (public repository readers can download)
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.personal_test && !inputs.license_reviewed && !inputs.publish_prerelease
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.personal_test
         uses: actions/upload-artifact@v4
         with:
           name: NexusIDE-personal-unsigned
