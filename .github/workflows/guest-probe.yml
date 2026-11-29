@@ -12,14 +12,9 @@ on:
         type: boolean
         default: true
       personal_test:
-        description: Build for personal iPhone testing only; never publish a release
+        description: Build unsigned test artifact for iPhone (public repo artifacts are downloadable by others; no GitHub Release)
         type: boolean
         default: true
-      personal_age_recipient:
-        description: Optional age public key override; otherwise use repository variable NEXUS_PERSONAL_AGE_RECIPIENT
-        type: string
-        required: false
-        default: ''
       license_reviewed:
         description: I have reviewed redistribution rights and will satisfy all source/notice obligations for the public IPA
         type: boolean
@@ -98,21 +93,17 @@ jobs:
   vm-release-review:
     if: github.event_name == 'workflow_dispatch' && (inputs.full_vm || inputs.personal_test)
     runs-on: ubuntu-latest
-    outputs:
-      recipient: ${{ steps.mode.outputs.recipient }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Validate personal test or owner-reviewed release mode
-        id: mode
         env:
           LICENSE_REVIEWED: ${{ inputs.license_reviewed }}
           PERSONAL_TEST: ${{ inputs.personal_test }}
           FULL_VM: ${{ inputs.full_vm }}
           VARIANT: ${{ inputs.variant }}
           PUBLISH: ${{ inputs.publish_prerelease }}
-          RECIPIENT: ${{ inputs.personal_age_recipient || vars.NEXUS_PERSONAL_AGE_RECIPIENT }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
@@ -121,14 +112,7 @@ jobs:
             test "$VARIANT" = workbench
             test "$PUBLISH" = false
             test "$LICENSE_REVIEWED" = false
-            if [[ ! "$RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]]; then
-              echo "::error::Set NEXUS_PERSONAL_AGE_RECIPIENT once in Actions repository variables or provide a valid age public recipient."
-              exit 1
-            fi
-            sudo apt-get update
-            sudo apt-get install -y age
-            printf test | age -r "$RECIPIENT" >/dev/null
-            printf 'recipient=%s\n' "$RECIPIENT" >> "$GITHUB_OUTPUT"
+            echo "::warning::Unsigned test artifact is accessible to repository readers; this is not private delivery or license approval."
           else
             test "$LICENSE_REVIEWED" = true
             python3 scripts/verify-full-vm-distribution.py
@@ -1149,31 +1133,22 @@ jobs:
           path: ${{ runner.temp }}/nexus-integrated-ipa/*
           if-no-files-found: error
           retention-days: 14
-      - name: Encrypt personal IPA package for the validated recipient
-        if: github.event_name == 'workflow_dispatch' && inputs.personal_test
-        env:
-          RECIPIENT: ${{ needs.vm-release-review.outputs.recipient }}
-        run: |
-          set -euo pipefail
-          [[ "$RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]]
-          brew install age
-          mkdir -p "$RUNNER_TEMP/nexus-personal-encrypted"
-          dest="$RUNNER_TEMP/nexus-personal-encrypted"
-          tar -C "$RUNNER_TEMP/nexus-integrated-ipa" -czf - . | age -r "$RECIPIENT" -o "$dest/NexusIDE-personal.tar.gz.age"
-          test -s "$dest/NexusIDE-personal.tar.gz.age"
-          (cd "$dest" && shasum -a 256 NexusIDE-personal.tar.gz.age > SHA256SUMS)
-      - name: Upload encrypted personal package (no cleartext IPA)
-        if: github.event_name == 'workflow_dispatch' && inputs.personal_test
+      - name: Upload unsigned iPhone test artifact (public repository readers can download)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.personal_test && !inputs.license_reviewed && !inputs.publish_prerelease
         uses: actions/upload-artifact@v4
         with:
-          name: NexusIDE-personal-encrypted
-          path: ${{ runner.temp }}/nexus-personal-encrypted/
+          name: NexusIDE-personal-unsigned
+          path: ${{ runner.temp }}/nexus-integrated-ipa/*
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
+          retention-days: 1
+      - name: Record test artifact visibility
+        if: github.event_name == 'workflow_dispatch' && inputs.personal_test
+        run: |
+          echo 'Unsigned iPhone test artifact; not a GitHub Release, not production-ready, not owner-approved for distribution. Repository readers can download this artifact.' >> "$GITHUB_STEP_SUMMARY"
       - name: Remove internal or personal build package from runner
         if: always() && (github.event_name == 'pull_request' || inputs.personal_test)
-        run: rm -rf "$RUNNER_TEMP/nexus-integrated-ipa" "$RUNNER_TEMP/nexus-personal-encrypted"
+        run: rm -rf "$RUNNER_TEMP/nexus-integrated-ipa"
       - name: Record scope
         run: echo "Unsigned Release IPA verified structurally; no physical device evidence. Linked guest artifact distribution requires owner license review. No AGY binary."
   publish-integrated:
