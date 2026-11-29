@@ -83,7 +83,23 @@ class Tests(unittest.TestCase):
             self.assertTrue(accepted["fullVMIncluded"])
             self.assertFalse(accepted["dockerEngineVerified"])
             self.assertFalse(accepted["productionReady"])
+            self.assertFalse(accepted["ciOnlyFullVM"])
+            # Explicit CI-only mode is never an implicit release approval.
+            with self.assertRaises(ValueError):
+                a.collect(root, pkg, commit, "workbench", ci_only_full_vm=True)
+            report["ownerDistributionRecordMatched"] = False
+            path.write_text(json.dumps(report))
+            with self.assertRaises(ValueError):
+                a.collect(root, pkg, commit, "workbench")
+            internal = a.collect(root, pkg, commit, "workbench", ci_only_full_vm=True)
+            self.assertTrue(internal["ciOnlyFullVM"])
+            self.assertFalse(internal["productionReady"])
+            for variant, full_vm in (("ubuntu", True), ("workbench", False)):
+                with self.assertRaises(ValueError):
+                    a.gates(variant, full_vm, True)
             (root / "nexus-full-vm-host.json").unlink()
+            with self.assertRaises(ValueError):
+                a.collect(root, pkg, commit, "workbench", ci_only_full_vm=True)
             with self.assertRaises(ValueError):
                 a.collect(root, pkg, commit, "workbench")
 
