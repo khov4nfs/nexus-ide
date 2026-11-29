@@ -35,6 +35,7 @@ on:
       - 'scripts/test-full-vm-distribution.py'
       - 'scripts/verify-full-vm-distribution.py'
       - 'scripts/collect-native-source-review.py'
+      - 'scripts/collect-ubuntu-source-review.sh'
       - 'scripts/test-native-source-review.py'
       - 'App/FullVMView.swift'
       - 'scripts/build-ios-vm.sh'
@@ -120,6 +121,33 @@ jobs:
           path: ${{ runner.temp }}/nexus-pylsp-stage/*
           if-no-files-found: error
           retention-days: 3
+          compression-level: 0
+  ubuntu-source-review:
+    needs: prepare-real-pylsp
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-pylsp-rootfs
+          path: ${{ runner.temp }}/nexus-pylsp-stage
+      - name: Download exact Ubuntu source packages for review
+        run: |
+          bash -n scripts/collect-ubuntu-source-review.sh
+          (cd "$RUNNER_TEMP/nexus-pylsp-stage" && sha256sum -c SHA256SUMS)
+          bash scripts/collect-ubuntu-source-review.sh "$RUNNER_TEMP/nexus-pylsp-stage/pylsp-rootfs.tar.gz" "$RUNNER_TEMP/nexus-ubuntu-source-review"
+      - name: Upload source package review and missing inventory (no IPA)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-corresponding-source-review
+          path: ${{ runner.temp }}/nexus-ubuntu-source-review/
+          if-no-files-found: warn
+          retention-days: 14
           compression-level: 0
   native-language-host:
     runs-on: ubuntu-24.04-arm
