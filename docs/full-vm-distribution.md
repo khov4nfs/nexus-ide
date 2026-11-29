@@ -2,7 +2,7 @@
 
 ## Actual source review
 
-Repository rules (AGENTS.md) require upstream notices and evidence. Nexus root LICENSE was absent at the time of this review; no license is selected by this document. Do not distribute a QEMU-linked IPA until the owner has reviewed the combined-work licensing, including the already integrated runtime. Dynamic loading in the same process does not by itself establish a GPL exception.
+Repository rules (AGENTS.md) require upstream notices and evidence. Nexus root LICENSE was absent at the initial review. This follow-up proposes GPL-2.0-only for original Nexus code where the owner has licensing authority; merge only after confirming that choice and rights over contributions. Third-party components retain their own terms. This is not a combined-work distribution approval. Do not distribute a QEMU-linked IPA until the owner has reviewed the combined-work licensing, including the already integrated runtime. Dynamic loading in the same process does not by itself establish a GPL exception.
 
 | Component | Evidence / initial findings | Required action |
 |---|---|---|
@@ -52,3 +52,14 @@ The persistent Workbench lane adds Ubuntu noble clangd-18=1:18.1.3-1 (LLVM/Clang
 ## Optional reviewed Workbench server bundles
 
 TypeScript/JavaScript, Rust, Go and Bash profiles can now be staged using a separately owner-reviewed offline bundle. This is not part of the default release workflow; no new optional binaries are bundled or licensed by this change. If used, review exact TypeScript and typescript-language-server packages, npm lockfiles, rust-analyzer/rustc/cargo/std source, gopls/Go module dependencies, bash-language-server/shellcheck and all actually redistributed components, including notices and corresponding source where required. The bundle manifest and hashes are integrity inputs, not license approval.
+
+
+## Inventory evidence and pending owner review (2026-11-29)
+
+PR #35 merged at `dc36d9c736c3a682632b9699596b3479f69be1cf`. The actual [integrated CI artifact](https://github.com/khov4nfs/nexus-ide/actions/runs/46244221459/artifacts/15306065481) contains 12 source entries, 120 firmware inventory entries and 15 notices. The downloaded inventory SHA-256 is `fef83c6b08ac0a126887fcbba8292a5a16f3375b58534b6fd49738f788b6dbb9`, matching provenance. All 15 notice file hashes match; the firmware binary bytes were not in this artifact. The GPLv2 text in the proposed root LICENSE matches the exact pinned QEMU COPYING Git blob `00ccfbb62888382f5a4ce201a9d5e4bf85bbc373` and SHA-256 `6f04ae8364d0079a192b14635f4b1da294ce18724c034c39a6a41d1b09df6100`.
+
+The new review JSON records these observations and intentionally leaves all four approval fields false. It is not a release authorization. GLib notice coverage, all firmware corresponding sources, static dependencies, the user-mode runtime and Rust dependency resolution, Ubuntu/Workbench package source and notices, and compatibility of the combined work still need actual review. No complete corresponding-source archive URL or digest is established. The verifier remains unchanged and must reject this pending record. Before approving, ensure the inventory for the final candidate still matches, verify the complete source archive at its stable HTTPS URL, and record the owner decision and real hashes. Do not substitute an ordinary GitHub source snapshot for complete corresponding source if it omits dependencies or build inputs.
+
+## Unsigned iOS delivery
+
+The integrated workflow builds an unsigned ARM64 iPhoneOS IPA with `CODE_SIGNING_ALLOWED=NO`, `CODE_SIGNING_REQUIRED=NO` and empty `CODE_SIGN_IDENTITY`. No Apple developer signing key, signing certificate or provisioning profile is required in GitHub Actions. This does not waive distribution obligations. An unsigned IPA is not directly installable on a stock iPhone: SideStore or another legitimate installer signs it on the user's side. Do not collect or commit signing keys, pairing files, certificates, provisioning profiles or Apple account credentials. This follow-up changes licensing documentation only; no signing configuration, release checks or runtime behavior are changed.
