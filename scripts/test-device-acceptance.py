@@ -69,5 +69,49 @@ class TestDeviceAcceptance(unittest.TestCase):
             with self.assertRaises(ValueError):
                 d.package_identity(pkg)
 
+    def test_ci_only_vm_is_not_deliverable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "pkg"
+            pkg.mkdir()
+            commit = "a" * 40
+            variant = "workbench"
+            name = f"NexusIDE-{variant}-{commit[:12]}-unsigned.ipa"
+            ipa = pkg / name
+            ipa.write_bytes(b"synthetic CI-only test")
+            digest = d.sha_file(ipa)
+            inventory = "c" * 64
+            (pkg / "build.json").write_text(json.dumps({
+                "commit": commit, "variant": variant, "file": name, "bytes": ipa.stat().st_size,
+                "sha256": digest, "physicalDeviceVerified": False, "fullVMIncluded": True,
+                "fullVMSourceInventorySHA256": inventory}))
+            vsix = pkg / "nexus-real-pylsp.vsix"
+            vsix.write_bytes(b"synthetic VSIX")
+            for key, (_, fields) in d.ci.gates(variant, True, True).items():
+                fields = dict(fields)
+                if key == "full-vm-build":
+                    fields.update(commit=commit, ipaSha256=digest, sourceInventorySHA256=inventory)
+                if key == "workbench-real-lsp":
+                    fields["vsixSha256"] = d.sha_file(vsix)
+                (root / f"nexus-{key}.json").write_text(json.dumps(fields))
+            (pkg / "acceptance.json").write_text(json.dumps(
+                d.ci.collect(root, pkg, commit, variant, ci_only_full_vm=True)))
+            with self.assertRaises(ValueError):
+                d.package_identity(pkg)
+            identity = d.package_identity(pkg, commit, variant, allow_ci_only=True)
+            self.assertTrue(identity["ciOnlyFullVM"])
+            record = d.template(identity)
+            self.assertTrue(all(not row["passed"] for row in record["checks"].values()))
+            self.assertIn("vm_kernel_boot_serial", record["checks"])
+            self.assertIn("workbench_typescript_javascript_real_project", record["checks"])
+            d.verify_release_template(identity, record, ci_only=True)
+            with self.assertRaises(ValueError):
+                d.verify_release_template(identity, record)
+            with self.assertRaises(ValueError):
+                d.validate(identity, record, root)
+            record["checks"]["vm_kernel_boot_serial"]["passed"] = True
+            with self.assertRaises(ValueError):
+                d.verify_release_template(identity, record, ci_only=True)
+
 if __name__ == "__main__":
     unittest.main()
