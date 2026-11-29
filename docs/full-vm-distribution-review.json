@@ -1,0 +1,32 @@
+{
+  "ownerApproved": false,
+  "combinedWorkLicenseReviewed": false,
+  "allDependenciesReviewed": false,
+  "correspondingSourceReviewed": false,
+  "repositoryLicenseSHA256": "6f04ae8364d0079a192b14635f4b1da294ce18724c034c39a6a41d1b09df6100",
+  "sourceInventorySHA256": "fef83c6b08ac0a126887fcbba8292a5a16f3375b58534b6fd49738f788b6dbb9",
+  "sourceArchiveSHA256": null,
+  "sourceArchiveURL": null,
+  "reviewStatus": "pending-owner-review-and-corresponding-source",
+  "proposedRepositoryLicense": "GPL-2.0-only",
+  "evidence": {
+    "workflowRun": 46244221459,
+    "artifactId": 15306065481,
+    "artifactName": "integrated-vm-source-review",
+    "prHead": "324a0bf0c65300e04d71c946a3a6e38b3f2f9e42",
+    "mainAtReview": "dc36d9c736c3a682632b9699596b3479f69be1cf",
+    "qemuCommit": "6601422e1fff2da1376faafb1e4c2c5cdb2d8003",
+    "utmCommit": "3d4b8d8cb1ce93a8b1a9610695c12487685f0c15",
+    "inventoryMatchesProvenance": true,
+    "noticeHashesVerified": 15,
+    "sourceEntries": 12,
+    "firmwareInventoryEntries": 120,
+    "firmwareBytesIndependentlyVerified": false,
+    "repositoryLicenseSourceBlob": "00ccfbb62888382f5a4ce201a9d5e4bf85bbc373"
+  },
+  "limitations": [
+    "Proposed license requires owner confirmation and authority over first-party contributions; upstream licenses are not changed.",
+    "Actual full VM inventory and notice hashes are verified; firmware bytes, complete corresponding source, static/transitive dependencies and entire integrated app are not independently reviewed.",
+    "No corresponding-source archive is available for verification; do not infer approval from repository license or unsigned packaging."
+  ]
+}
