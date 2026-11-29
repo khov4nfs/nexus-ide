@@ -31,7 +31,40 @@
       "iosTermsBlob": "106cfd4667fac19391c49aebd1d4c96e04436d00",
       "rustWorkspaceFile": "embed/Cargo.toml",
       "rustWorkspaceLicense": "GPL-3.0-or-later",
-      "gpl2GrantScope": "LICENSE.md includes additional GPLv2 terms for post-cutoff contributions and named earlier authors; coverage of all embedded Rust contributions not established"
+      "gpl2GrantScope": "LICENSE.md includes additional GPLv2 terms for post-cutoff contributions and named earlier authors; coverage of all embedded Rust contributions not established",
+      "embedHistory": {
+        "query": "https://api.github.com/repos/dnakov/litter-ish/commits?sha=c8e9dcb954963b0d9f359b3ad9da871f19b28652&path=embed&per_page=100",
+        "returnedCommits": 13,
+        "authorLogins": [
+          "dnakov"
+        ],
+        "oldestReturnedCommit": "c4575588e171820c3b0435183ed3a2a9a1f90691",
+        "newestReturnedCommit": "4f783cd957b83de3019d6a843408d5bb3ff902c7",
+        "scope": "commit author metadata only; not ownership or full C runtime coverage"
+      },
+      "crates": [
+        {
+          "name": "ish-embed-host",
+          "path": "embed/host/Cargo.toml",
+          "blob": "eb51e721c413b387bdbb17be44fcaa4c0caeb73a"
+        },
+        {
+          "name": "ish-embed-protocol",
+          "path": "embed/protocol/Cargo.toml",
+          "blob": "fa5df8b1b42b9351fcc0921c17aba3284c031f10"
+        },
+        {
+          "name": "ish-supervisor",
+          "path": "embed/supervisor/Cargo.toml",
+          "blob": "f8fa2990f96e611bf2e1455a8f27a192a4dace4c"
+        }
+      ],
+      "rightsholderInquiry": {
+        "url": "https://github.com/dnakov/litter-ish/issues/1",
+        "status": "submitted-awaiting-explicit-grant",
+        "scope": "GPLv2 option for embed host/protocol/supervisor/FFI/build scripts and linked C kernel/emulator/fakefs at pinned revision",
+        "grantVerified": false
+      }
     },
     "qemuLicenseBlob": "f19b018486a61aedb113b79f47d04845249666ae"
   },
