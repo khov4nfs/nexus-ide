@@ -8,6 +8,10 @@ on:
       - 'project-glibc.yml'
       - 'scripts/build-ios-vm.sh'
       - 'scripts/stage-ios-vm.py'
+      - 'scripts/package-ipa.py'
+      - 'scripts/test-package-ipa.py'
+      - 'scripts/stage-ubuntu-device.sh'
+      - 'scripts/build-glibc-rootfs.sh'
       - '.github/workflows/ios-full-vm.yml'
 permissions:
   contents: read
@@ -17,7 +21,7 @@ concurrency:
 jobs:
   ios-device-build:
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +29,8 @@ jobs:
       - name: Verify build scripts
         run: |
           bash -n scripts/build-ios-vm.sh
-          python3 -m py_compile scripts/stage-ios-vm.py
+          python3 -m py_compile scripts/stage-ios-vm.py scripts/package-ipa.py
+          python3 scripts/test-package-ipa.py
           xcrun swiftc -frontend -parse -target arm64-apple-ios17.0 -D NEXUS_FULL_VM -D NEXUS_UBUNTU_LAB App/FullVMView.swift
       - name: Install build dependencies
         run: |
@@ -42,12 +47,12 @@ jobs:
           bash scripts/build-guest-device.sh
           bash scripts/build-glibc-rootfs.sh
           bash scripts/stage-ubuntu-device.sh
-      - name: Compile existing native app with full VM backend enabled
+      - name: Compile Release native app with full VM backend enabled
         run: |
-          xcodebuild -project NexusIDEUbuntuLab.xcodeproj -scheme NexusIDEUbuntuLab -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nexus-vm-derived" CODE_SIGNING_ALLOWED=NO NEXUS_VM_SWIFT_FLAGS=NEXUS_FULL_VM build
+          xcodebuild -project NexusIDEUbuntuLab.xcodeproj -scheme NexusIDEUbuntuLab -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nexus-vm-derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" MARKETING_VERSION=0.8.0 CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" NEXUS_VM_SWIFT_FLAGS=NEXUS_FULL_VM build
       - name: Verify embedded device framework closure and backend build
         run: |
-          app="$RUNNER_TEMP/nexus-vm-derived/Build/Products/Debug-iphoneos/NexusIDEUbuntuLab.app"
+          app="$RUNNER_TEMP/nexus-vm-derived/Build/Products/Release-iphoneos/NexusIDEUbuntuLab.app"
           test -d "$app"
           python3 - "$app" <<'PY'
           import hashlib, json, pathlib, subprocess, sys
@@ -61,10 +66,39 @@ jobs:
                   assert hashlib.file_digest(f, "sha256").hexdigest() == expected
           assert (app / "FullVMFirmware").is_dir()
           assert "nexus_qemu_tci_run" in subprocess.check_output(["nm", "-gU", str(app / "Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu")], text=True)
-          report = {"ok": True, "scope": "unsigned iPhoneOS Debug compile and embedded framework integrity", "iosBackendCompiled": True,
+          report = {"ok": True, "scope": "unsigned iPhoneOS Release compile and embedded framework integrity", "iosBackendCompiled": True,
                     "qemuCommit": p["qemuCommit"], "physicalDeviceVerified": False, "linuxBootOnIOSVerified": False,
                     "dockerEngineOnIOSVerified": False, "composeOnIOSVerified": False, "productionReady": False}
           (pathlib.Path(__import__("os").environ["RUNNER_TEMP"]) / "nexus-ios-vm-build.json").write_text(json.dumps(report, indent=2))
+          print(json.dumps(report))
+          PY
+      - name: Verify actual full-VM Release IPA without distributing it
+        run: |
+          set -euo pipefail
+          package="$(mktemp -d "$RUNNER_TEMP/nexus-vm-package.XXXXXX")"
+          trap 'rm -rf "$package"' EXIT
+          app="$RUNNER_TEMP/nexus-vm-derived/Build/Products/Release-iphoneos/NexusIDEUbuntuLab.app"
+          python3 scripts/package-ipa.py --app "$app" --output "$package" --variant ubuntu --commit "$GITHUB_SHA"
+          python3 - "$package" <<'PY'
+          import hashlib, json, os, pathlib, sys
+          package = pathlib.Path(sys.argv[1])
+          build = json.loads((package / "build.json").read_text())
+          report_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "nexus-ios-vm-build.json"
+          report = json.loads(report_path.read_text())
+          inventory = pathlib.Path("RuntimeAssets/full-vm/source-inventory.json")
+          assert build["commit"] == os.environ["GITHUB_SHA"]
+          assert build["variant"] == "ubuntu" and build["fullVMIncluded"] is True
+          assert build["physicalDeviceVerified"] is False and build["agyBundled"] is False
+          assert build["fullVMSourceInventorySHA256"] == hashlib.sha256(inventory.read_bytes()).hexdigest()
+          artifact = package / build["file"]
+          with artifact.open("rb") as stream:
+              assert hashlib.file_digest(stream, "sha256").hexdigest() == build["sha256"]
+          assert artifact.stat().st_size == build["bytes"]
+          report.update(releaseIPAStructurallyVerified=True, commit=build["commit"],
+                        ipaSha256=build["sha256"], ipaBytes=build["bytes"],
+                        sourceInventorySHA256=build["fullVMSourceInventorySHA256"],
+                        ownerDistributionApproved=False, ipaPublished=False)
+          report_path.write_text(json.dumps(report, indent=2) + "\n")
           print(json.dumps(report))
           PY
       - name: Upload build evidence only
