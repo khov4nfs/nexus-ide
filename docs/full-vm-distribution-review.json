@@ -7,7 +7,7 @@
   "sourceInventorySHA256": "fef83c6b08ac0a126887fcbba8292a5a16f3375b58534b6fd49738f788b6dbb9",
   "sourceArchiveSHA256": null,
   "sourceArchiveURL": null,
-  "reviewStatus": "pending-owner-review-and-corresponding-source",
+  "reviewStatus": "blocked-license-compatibility-and-complete-source",
   "proposedRepositoryLicense": "GPL-2.0-only",
   "evidence": {
     "workflowRun": 46244221459,
@@ -22,11 +22,32 @@
     "sourceEntries": 12,
     "firmwareInventoryEntries": 120,
     "firmwareBytesIndependentlyVerified": false,
-    "repositoryLicenseSourceBlob": "00ccfbb62888382f5a4ce201a9d5e4bf85bbc373"
+    "repositoryLicenseSourceBlob": "00ccfbb62888382f5a4ce201a9d5e4bf85bbc373",
+    "runtimeLicense": {
+      "revision": "c8e9dcb954963b0d9f359b3ad9da871f19b28652",
+      "licenseFile": "LICENSE.md",
+      "licenseBlob": "21ee4d545a192e8400a4baa16301491450bd827d",
+      "iosTermsFile": "LICENSE.IOS",
+      "iosTermsBlob": "106cfd4667fac19391c49aebd1d4c96e04436d00",
+      "rustWorkspaceFile": "embed/Cargo.toml",
+      "rustWorkspaceLicense": "GPL-3.0-or-later",
+      "gpl2GrantScope": "LICENSE.md includes additional GPLv2 terms for post-cutoff contributions and named earlier authors; coverage of all embedded Rust contributions not established"
+    },
+    "qemuLicenseBlob": "f19b018486a61aedb113b79f47d04845249666ae"
   },
   "limitations": [
     "Proposed license requires owner confirmation and authority over first-party contributions; upstream licenses are not changed.",
     "Actual full VM inventory and notice hashes are verified; firmware bytes, complete corresponding source, static/transitive dependencies and entire integrated app are not independently reviewed.",
-    "No corresponding-source archive is available for verification; do not infer approval from repository license or unsigned packaging."
-  ]
+    "No corresponding-source archive is available for verification; do not infer approval from repository license or unsigned packaging.",
+    "QEMU whole-emulator GPLv2 and embed Cargo GPL-3.0-or-later declarations require rights review for the in-process combined app. Root GPLv2 text alone cannot resolve this.",
+    "New CI collects actual source review inputs but does not establish complete corresponding source or a stable public source offer; Node/npm dependency, firmware and other coverage must still be reviewed."
+  ],
+  "sourceReviewCollection": {
+    "status": "implemented-ci-not-yet-verified",
+    "artifacts": [
+      "native-corresponding-source-review",
+      "ubuntu-corresponding-source-review"
+    ],
+    "complete": false
+  }
 }
