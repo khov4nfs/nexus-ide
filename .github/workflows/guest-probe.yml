@@ -34,6 +34,9 @@ on:
       - 'scripts/test-device-acceptance.py'
       - 'scripts/test-full-vm-distribution.py'
       - 'scripts/verify-full-vm-distribution.py'
+      - 'scripts/collect-native-source-review.py'
+      - 'scripts/collect-ubuntu-source-review.sh'
+      - 'scripts/test-native-source-review.py'
       - 'App/FullVMView.swift'
       - 'scripts/build-ios-vm.sh'
       - 'scripts/stage-ios-vm.py'
@@ -119,6 +122,33 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
+  ubuntu-source-review:
+    needs: prepare-real-pylsp
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-pylsp-rootfs
+          path: ${{ runner.temp }}/nexus-pylsp-stage
+      - name: Download exact Ubuntu source packages for review
+        run: |
+          bash -n scripts/collect-ubuntu-source-review.sh
+          (cd "$RUNNER_TEMP/nexus-pylsp-stage" && sha256sum -c SHA256SUMS)
+          bash scripts/collect-ubuntu-source-review.sh "$RUNNER_TEMP/nexus-pylsp-stage/pylsp-rootfs.tar.gz" "$RUNNER_TEMP/nexus-ubuntu-source-review"
+      - name: Upload source package review and missing inventory (no IPA)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-corresponding-source-review
+          path: ${{ runner.temp }}/nexus-ubuntu-source-review/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
   native-language-host:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
@@ -177,6 +207,7 @@ jobs:
           python3 scripts/test-release-acceptance.py
           python3 scripts/test-device-acceptance.py
           python3 scripts/test-full-vm-distribution.py
+          python3 scripts/test-native-source-review.py
       - name: Install guest build dependencies
         run: brew install meson ninja llvm lld libarchive sqlite xcodegen
       - name: Build pinned runtime and rootfs
@@ -1000,6 +1031,27 @@ jobs:
         run: |
           cp "$RUNNER_TEMP/nexus-real-pylsp.vsix" "$RUNNER_TEMP/nexus-integrated-ipa/nexus-real-pylsp.vsix"
           (cd "$RUNNER_TEMP/nexus-integrated-ipa" && shasum -a 256 nexus-real-pylsp.vsix > WORKBENCH-VSIX-SHA256)
+      - name: Capture actual native sources for corresponding-source review
+        if: github.event_name == 'pull_request' && matrix.variant == 'workbench'
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          test -f RuntimeBridge/Cargo.lock
+          cargo vendor --locked --versioned-dirs --manifest-path RuntimeBridge/Cargo.toml "$RUNNER_TEMP/nexus-cargo-vendor" > "$RUNNER_TEMP/nexus-cargo-config.toml"
+          git clone --no-checkout --filter=blob:none https://github.com/gitpod-io/openvscode-server.git "$RUNNER_TEMP/nexus-openvscode-source"
+          git -C "$RUNNER_TEMP/nexus-openvscode-source" checkout --detach 4ffe2270acdf711bbefecc3e8c79f4b3631640e5
+          git -C "$RUNNER_TEMP/nexus-openvscode-source" submodule update --init --recursive
+          python3 scripts/collect-native-source-review.py --output "$RUNNER_TEMP/nexus-source-review" --workbench-source "$RUNNER_TEMP/nexus-openvscode-source" --cargo-vendor "$RUNNER_TEMP/nexus-cargo-vendor"
+          (cd "$RUNNER_TEMP/nexus-source-review" && shasum -a 256 -c SHA256SUMS)
+      - name: Upload native source review inputs (not a source offer or IPA)
+        if: github.event_name == 'pull_request' && matrix.variant == 'workbench'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-corresponding-source-review
+          path: ${{ runner.temp }}/nexus-source-review/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - name: Bind full VM build scope and distribution record
         env:
           FULL_VM: ${{ ((github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm) && 'true' || 'false' }}
