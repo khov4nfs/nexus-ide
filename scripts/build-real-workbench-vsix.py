@@ -23,5 +23,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 target.writestr(entry.filename, source.read(entry))
         target.writestr("extension/extension.js", (here / "workbench-real-lsp-extension.js").read_bytes())
         target.writestr("extension/lsp-session.js", (here / "workbench-lsp-session.js").read_bytes())
+        target.writestr("extension/workbench-ts-fork.cjs", (here / "workbench-ts-fork.cjs").read_bytes())
         target.writestr("extension/lsp-edits.js", (here / "workbench-lsp-edits.js").read_bytes())
         target.writestr("extension/test-real-typescript-lsp.js", (here / "test-real-typescript-lsp.js").read_bytes())
