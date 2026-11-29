@@ -70,3 +70,27 @@ After the combined PR gate succeeds and is merged:
 4. Prepare a separate reviewed ARM64 Linux VM import image using the documented local script; do not treat the host smoke disk as a shipped image. Install the exact IPA through SideStore or another legitimate signing method and follow the complete device checks above. The CI-only template must not be used for device results.
 
 The GitHub connector has no workflow-dispatch write action in this session. No owner approval, public release, actual final IPA delivery or physical device acceptance is claimed by this change.
+
+
+## Personal Full VM device smoke test (not distribution)
+
+The manual Experimental iOS guest build workflow now accepts `personal_test=true` with `variant=workbench`, `full_vm=true`, `license_reviewed=false`, `publish_prerelease=false` on main. It still runs the host TCI and Workbench integration checks and produces the actual unsigned Release IPA. It does not assert owner distribution approval, check off physical acceptance, or create a GitHub Release. The package uses the existing CI-only manifest and template; these are useful for private smoke testing, not official distribution/device acceptance evidence.
+
+For a public repository, supply your own age public recipient (age1...) in `personal_age_recipient`. Generate the key locally (for example, install age with Homebrew or your Linux package manager):
+
+    age-keygen -o nexus-personal.agekey
+    age-keygen -y nexus-personal.agekey
+
+Keep the private identity locally; do not upload it, put it in a GitHub secret, or commit it. Paste only the public recipient into the dispatch field. Download the `NexusIDE-personal-encrypted` artifact from the successful run (retention 3 days). Extract the outer GitHub ZIP, verify SHA256SUMS, then decrypt locally:
+
+    shasum -a 256 -c SHA256SUMS
+    age -d -i nexus-personal.agekey -o NexusIDE-personal.tar.gz NexusIDE-personal.tar.gz.age
+    mkdir -p candidate
+    tar -xzf NexusIDE-personal.tar.gz -C candidate
+    (cd candidate && shasum -a 256 -c SHA256SUMS)
+
+Transfer the IPA to the owner's iPhone and install with SideStore. The age key is only for artifact confidentiality, never an Apple signing key. The workflow uploads ciphertext, not the cleartext IPA, on a public repository. Do not share the decrypted package. Private testing does not resolve redistribution rights or grant permission for third-party components.
+
+Alternatively, in a private repository with access limited to the owner, leave the recipient empty. The workflow checks repository visibility at dispatch and again before delivery, and uploads `NexusIDE-personal-unsigned` for 3 days. Do not make that repository public or grant access to other users while the artifact remains available. Encrypted delivery is recommended whenever repository access is shared.
+
+The ordinary public release path is unchanged and still requires genuine licensing and corresponding-source approval. Personal test mode is mutually exclusive with release publication and does not change the approval record. No signing key, provisioning profile or certificate is required in either build mode.

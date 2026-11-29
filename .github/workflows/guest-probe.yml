@@ -8,9 +8,18 @@ on:
         options: [ubuntu, workbench]
         default: ubuntu
       full_vm:
-        description: Include reviewed full-system TCI backend (main only, requires exact owner distribution record and all gates)
+        description: Include full-system TCI backend (main only; personal test or reviewed distribution)
         type: boolean
         default: false
+      personal_test:
+        description: Build for personal iPhone testing only; never publish a release
+        type: boolean
+        default: false
+      personal_age_recipient:
+        description: age public encryption key (age1...); required for personal delivery from public repository
+        type: string
+        required: false
+        default: ''
       license_reviewed:
         description: I have reviewed redistribution rights and will satisfy all source/notice obligations for the public IPA
         type: boolean
@@ -87,19 +96,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   vm-release-review:
-    if: github.event_name == 'workflow_dispatch' && inputs.full_vm
+    if: github.event_name == 'workflow_dispatch' && (inputs.full_vm || inputs.personal_test)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Require main and explicit license review
+      - name: Validate personal test or owner-reviewed release mode
         env:
           LICENSE_REVIEWED: ${{ inputs.license_reviewed }}
+          PERSONAL_TEST: ${{ inputs.personal_test }}
+          FULL_VM: ${{ inputs.full_vm }}
+          VARIANT: ${{ inputs.variant }}
+          PUBLISH: ${{ inputs.publish_prerelease }}
+          RECIPIENT: ${{ inputs.personal_age_recipient }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
         run: |
+          set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
-          test "$LICENSE_REVIEWED" = true
-          python3 scripts/verify-full-vm-distribution.py
+          if [[ "$PERSONAL_TEST" == true ]]; then
+            test "$FULL_VM" = true
+            test "$VARIANT" = workbench
+            test "$PUBLISH" = false
+            test "$LICENSE_REVIEWED" = false
+            if [[ -n "$RECIPIENT" ]]; then
+              [[ "$RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]]
+              sudo apt-get update
+              sudo apt-get install -y age
+              printf test | age -r "$RECIPIENT" >/dev/null
+            else
+              test "$REPOSITORY_PRIVATE" = true || { echo "::error::Public repository: supply your age public key for encrypted personal IPA delivery."; exit 1; }
+            fi
+          else
+            test "$LICENSE_REVIEWED" = true
+            python3 scripts/verify-full-vm-distribution.py
+          fi
   vm-host:
     needs: vm-release-review
     if: always() && !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full_vm && needs.vm-release-review.result == 'success'))
@@ -186,7 +217,7 @@ jobs:
           retention-days: 3
   cross-build:
     needs: [prepare-real-pylsp, native-language-host, vm-release-review, vm-host]
-    if: always() && !cancelled() && needs.prepare-real-pylsp.result == 'success' && needs.native-language-host.result == 'success' && (github.event_name != 'pull_request' || needs.vm-host.result == 'success') && (!inputs.full_vm || (needs.vm-release-review.result == 'success' && needs.vm-host.result == 'success'))
+    if: always() && !cancelled() && needs.prepare-real-pylsp.result == 'success' && needs.native-language-host.result == 'success' && (github.event_name != 'pull_request' || needs.vm-host.result == 'success') && ((!inputs.full_vm && !inputs.personal_test) || (needs.vm-release-review.result == 'success' && needs.vm-host.result == 'success'))
     strategy:
       fail-fast: false
       matrix:
@@ -999,7 +1030,7 @@ jobs:
           export PATH="$RUNNER_TEMP/nexus-vm-python/bin:$PATH"
           bash scripts/build-ios-vm.sh
       - name: Validate owner-reviewed corresponding source before delivery
-        if: github.event_name == 'workflow_dispatch' && inputs.full_vm
+        if: github.event_name == 'workflow_dispatch' && inputs.full_vm && !inputs.personal_test
         run: |
           set -euo pipefail
           python3 scripts/verify-full-vm-distribution.py --inventory RuntimeAssets/full-vm/source-inventory.json
@@ -1054,6 +1085,7 @@ jobs:
           compression-level: 0
       - name: Bind full VM build scope and distribution record
         env:
+          PERSONAL_TEST: ${{ inputs.personal_test && 'true' || 'false' }}
           FULL_VM: ${{ ((github.event_name == 'pull_request' && matrix.variant == 'workbench') || inputs.full_vm) && 'true' || 'false' }}
         run: |
           python3 - <<'PY'
@@ -1064,7 +1096,7 @@ jobs:
           expected = os.environ["FULL_VM"] == "true"
           assert build["fullVMIncluded"] is expected
           if expected:
-              ci_only = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+              ci_only = os.environ["GITHUB_EVENT_NAME"] == "pull_request" or os.environ["PERSONAL_TEST"] == "true"
               if not ci_only:
                   review = pathlib.Path("docs/full-vm-distribution-review.json")
                   approved = json.loads(review.read_text())
@@ -1078,18 +1110,20 @@ jobs:
           PY
       - name: Bind completed CI evidence to exact integrated IPA
         env:
+          PERSONAL_TEST: ${{ inputs.personal_test && 'true' || 'false' }}
           VARIANT: ${{ matrix.variant }}
         run: |
           args=()
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$VARIANT" == workbench ]]; then args+=(--ci-only-full-vm); fi
+          if [[ "$PERSONAL_TEST" == true || ( "$GITHUB_EVENT_NAME" == pull_request && "$VARIANT" == workbench ) ]]; then args+=(--ci-only-full-vm); fi
           python3 scripts/collect-release-acceptance.py --evidence "$RUNNER_TEMP" --package "$RUNNER_TEMP/nexus-integrated-ipa" --commit "$GITHUB_SHA" --variant "$VARIANT" "${args[@]}"
       - name: Create untouched device acceptance template bound to exact IPA
         env:
+          PERSONAL_TEST: ${{ inputs.personal_test && 'true' || 'false' }}
           VARIANT: ${{ matrix.variant }}
         run: |
           args=()
           verify_mode=--verify-release-template
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$VARIANT" == workbench ]]; then
+          if [[ "$PERSONAL_TEST" == true || ( "$GITHUB_EVENT_NAME" == pull_request && "$VARIANT" == workbench ) ]]; then
             args+=(--ci-only-full-vm)
             verify_mode=--verify-ci-template
           fi
@@ -1106,21 +1140,57 @@ jobs:
             ${{ runner.temp }}/nexus-integrated-ipa/device-record-template.json
           if-no-files-found: error
       - name: Upload integrated unsigned IPA only after owner license review
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.license_reviewed
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.license_reviewed && !inputs.personal_test
         uses: actions/upload-artifact@v4
         with:
           name: NexusIDE-integrated-unsigned${{ github.event_name == 'pull_request' && format('-{0}', matrix.variant) || '' }}
           path: ${{ runner.temp }}/nexus-integrated-ipa/*
           if-no-files-found: error
           retention-days: 14
-      - name: Remove non-deliverable CI package
-        if: always() && github.event_name == 'pull_request'
-        run: rm -rf "$RUNNER_TEMP/nexus-integrated-ipa"
+      - name: Encrypt personal IPA package for the supplied recipient
+        if: github.event_name == 'workflow_dispatch' && inputs.personal_test && inputs.personal_age_recipient != ''
+        env:
+          RECIPIENT: ${{ inputs.personal_age_recipient }}
+        run: |
+          set -euo pipefail
+          brew install age
+          mkdir -p "$RUNNER_TEMP/nexus-personal-encrypted"
+          dest="$RUNNER_TEMP/nexus-personal-encrypted"
+          tar -C "$RUNNER_TEMP/nexus-integrated-ipa" -czf - . | age -r "$RECIPIENT" -o "$dest/NexusIDE-personal.tar.gz.age"
+          test -s "$dest/NexusIDE-personal.tar.gz.age"
+          (cd "$dest" && shasum -a 256 NexusIDE-personal.tar.gz.age > SHA256SUMS)
+      - name: Upload encrypted personal package (no cleartext IPA)
+        if: github.event_name == 'workflow_dispatch' && inputs.personal_test && inputs.personal_age_recipient != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexusIDE-personal-encrypted
+          path: ${{ runner.temp }}/nexus-personal-encrypted/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Check private repository before unencrypted personal delivery
+        if: github.event_name == 'workflow_dispatch' && inputs.personal_test && inputs.personal_age_recipient == '' && github.event.repository.private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = private
+      - name: Upload personal IPA in private repository only
+        if: github.event_name == 'workflow_dispatch' && inputs.personal_test && inputs.personal_age_recipient == '' && github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexusIDE-personal-unsigned
+          path: ${{ runner.temp }}/nexus-integrated-ipa/*
+          if-no-files-found: error
+          retention-days: 3
+      - name: Remove internal or personal build package from runner
+        if: always() && (github.event_name == 'pull_request' || inputs.personal_test)
+        run: rm -rf "$RUNNER_TEMP/nexus-integrated-ipa" "$RUNNER_TEMP/nexus-personal-encrypted"
       - name: Record scope
         run: echo "Unsigned Release IPA verified structurally; no physical device evidence. Linked guest artifact distribution requires owner license review. No AGY binary."
   publish-integrated:
     needs: cross-build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.license_reviewed && inputs.publish_prerelease
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.license_reviewed && inputs.publish_prerelease && !inputs.personal_test
     runs-on: ubuntu-latest
     permissions:
       contents: write
